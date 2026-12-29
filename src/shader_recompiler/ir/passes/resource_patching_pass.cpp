@@ -229,7 +229,7 @@ void PatchBufferSharp(const ResourceDiscovery& resource, Info& info, Descriptors
 }
 
 void PatchImageSharp(const ResourceDiscovery& resource, Info& info, Descriptors& descriptors,
-                     const Profile& profile) {
+                     const Profile& profile, bool has_texture_table) {
     IR::Inst& inst = *resource.user;
 
     // Read image sharp.
@@ -251,6 +251,8 @@ void PatchImageSharp(const ResourceDiscovery& resource, Info& info, Descriptors&
         .post_op_dw1_mask = resource.sharps[0].post_op == SharpFetchPostOp::BitwiseAndDw1WithImm
                                 ? resource.sharps[0].post_op_data.dw1_mask
                                 : 0u,
+        .is_table_slot = has_texture_table && inst.GetOpcode() == IR::Opcode::ImageSampleRaw &&
+                         !bool(inst_info.is_array) && !bool(inst_info.is_depth),
     };
 
     auto image = image_res.GetSharp(info);
@@ -945,12 +947,18 @@ void ResourcePatchingPass(Shader::Info& info, const ResourceDiscoveryList& resou
     // Iterate over discovered resources and patch them after finding the sharp.
     // Pass 1: Track resource sharps
     Descriptors descriptors{info};
+    // No material reads this many textures, such a shader indexes a table of texture slots.
+    constexpr size_t MinTextureTableSize = 48;
+    const bool has_texture_table =
+        std::ranges::count_if(resources, [](const auto& usage) {
+            return usage.user->GetOpcode() == IR::Opcode::ImageSampleRaw;
+        }) >= MinTextureTableSize;
     for (const auto& usage : resources) {
         IR::Inst& inst = *usage.user;
         if (IsBufferInstruction(inst)) {
             PatchBufferSharp(usage, info, descriptors, profile);
         } else if (IsImageInstruction(inst)) {
-            PatchImageSharp(usage, info, descriptors, profile);
+            PatchImageSharp(usage, info, descriptors, profile, has_texture_table);
         }
     }
 

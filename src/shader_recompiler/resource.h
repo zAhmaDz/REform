@@ -138,6 +138,8 @@ struct ImageResource {
     MipStorageFallbackMode mip_fallback_mode{};
     SharpFetchPostOp post_op{};
     u32 post_op_dw1_mask{};
+    /// Part of a large table of 2D textures, of which the game only fills in the used slots.
+    bool is_table_slot{};
 
     constexpr AmdGpu::Image GetSharp(const auto& info) const noexcept {
         AmdGpu::Image image{};
@@ -150,7 +152,12 @@ struct ImageResource {
         } else if (post_op == SharpFetchPostOp::BitwiseAndDw1WithImm) {
             reinterpret_cast<u32*>(&image)[1] &= post_op_dw1_mask;
         }
-        if (!image.Valid()) {
+        // Sampling a cubemap requires the "declare array" bit, so without it this is stale data.
+        const bool is_stale_cube =
+            image.GetType() == AmdGpu::ImageType::Cube && !is_array && !is_written;
+        const bool is_stale_slot = is_table_slot && image.GetType() != AmdGpu::ImageType::Color2D &&
+                                   image.GetType() != AmdGpu::ImageType::Color2DArray;
+        if (!image.Plausible() || is_stale_cube || is_stale_slot) {
             image = AmdGpu::Image::Null(is_depth);
         } else if (is_depth) {
             const auto data_fmt = image.GetDataFmt();
@@ -193,6 +200,9 @@ struct SamplerResource {
     constexpr AmdGpu::Sampler GetSharp(const auto& info) const noexcept {
         AmdGpu::Sampler sampler{};
         sharp_fetch.Fetch(info.flattened_ud_buf.data(), &sampler);
+        if (!sampler.Plausible()) {
+            sampler = AmdGpu::Sampler{};
+        }
         if (post_op == SharpFetchPostOp::DisableAnisoIfSingleLod) {
             const u32 tsharp_dw3 = info.flattened_ud_buf[post_op_tsharp_dw3_off];
             if (((tsharp_dw3 >> 12) & 0xff) == 0) {

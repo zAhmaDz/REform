@@ -715,6 +715,54 @@ vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::Runtim
     return module;
 }
 
+/// Reports what differs from the previous permutation of a shader, to track down recompilation.
+static void LogPermutationReason(const Shader::StageSpecialization& old_spec,
+                                 const Shader::StageSpecialization& spec, u64 hash, size_t idx) {
+    std::string why;
+    if (old_spec.vs_attribs != spec.vs_attribs) {
+        why += " vs_attribs";
+    }
+    if (old_spec.runtime_info != spec.runtime_info) {
+        why += " runtime_info";
+    }
+    if (old_spec.fetch_shader_data != spec.fetch_shader_data) {
+        why += " fetch";
+    }
+    if (old_spec.start != spec.start) {
+        why += fmt::format(" start({},{}->{},{})", old_spec.start.unified, old_spec.start.buffer,
+                           spec.start.unified, spec.start.buffer);
+    }
+    u32 binding{};
+    for (u32 i = 0; i < std::min(old_spec.buffers.size(), spec.buffers.size()); i++, binding++) {
+        const auto &a = old_spec.buffers[i], &b = spec.buffers[i];
+        if (spec.bitset[binding] && a != b) {
+            why += fmt::format(" buf{}[{} stride {}->{} fmt {}/{}->{}/{} swz {}->{}]", i,
+                               u32(old_spec.bitset[binding]), u32(a.stride), u32(b.stride),
+                               u32(a.data_format), u32(a.num_format), u32(b.data_format),
+                               u32(b.num_format), u32(a.swizzle_enable), u32(b.swizzle_enable));
+        }
+    }
+    for (u32 i = 0; i < std::min(old_spec.images.size(), spec.images.size()); i++, binding++) {
+        const auto &a = old_spec.images[i], &b = spec.images[i];
+        if (spec.bitset[binding] && a != b) {
+            why += fmt::format(" img{}[{} type {}->{} int {}->{} srgb {}->{} conv {}->{} n {}->{}]",
+                               i, u32(old_spec.bitset[binding]), u32(a.type), u32(b.type),
+                               a.is_integer, b.is_integer, a.is_srgb, b.is_srgb,
+                               u32(a.num_conversion), u32(b.num_conversion), a.num_bindings,
+                               b.num_bindings);
+        }
+    }
+    for (u32 i = 0; i < std::min(old_spec.samplers.size(), spec.samplers.size()); i++) {
+        const auto &a = old_spec.samplers[i], &b = spec.samplers[i];
+        if (a != b) {
+            why += fmt::format(" samp{}[unnorm {}->{} degamma {}->{}]", i,
+                               u32(a.force_unnormalized), u32(b.force_unnormalized),
+                               u32(a.force_degamma), u32(b.force_degamma));
+        }
+    }
+    LOG_INFO(Render_Vulkan, "Permutation {} of {:#x}:{}", idx, hash, why);
+}
+
 PipelineCache::Result PipelineCache::GetProgram(HwStage hw_stage, SwStage sw_stage,
                                                 const Shader::ShaderParams& params,
                                                 Shader::Backend::Bindings& binding) {
@@ -751,6 +799,7 @@ PipelineCache::Result PipelineCache::GetProgram(HwStage hw_stage, SwStage sw_sta
     const auto it = std::ranges::find(program->modules, spec, &Program::Module::spec);
     if (it == program->modules.end()) {
         auto new_info = Shader::Info(hw_stage, sw_stage, params);
+        LogPermutationReason(program->modules.back().spec, spec, params.hash, perm_idx);
         module = CompileModule(new_info, runtime_info, params.code, perm_idx, binding);
 
         RegisterShaderMeta(info, spec.fetch_shader_data, spec, perm_hash, perm_idx);

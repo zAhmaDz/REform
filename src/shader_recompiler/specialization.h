@@ -156,6 +156,12 @@ struct StageSpecialization {
                          spec.force_unnormalized = sharp.force_unnormalized;
                          spec.force_degamma = sharp.force_degamma;
                      });
+        // The image encoding only affects generated code together with a degamma sampler.
+        if (std::ranges::none_of(samplers, [](const auto& s) { return s.force_degamma; })) {
+            for (auto& image : images) {
+                image.is_srgb = false;
+            }
+        }
 
         // Initialize runtime_info fields that rely on analysis in tessellation passes
         if (info->sw_stage == SwStage::TessellationControl ||
@@ -182,6 +188,11 @@ struct StageSpecialization {
             auto& spec = spec_list.emplace_back();
             const auto sharp = desc.GetSharp(*info);
             if (!sharp) {
+                // An empty image slot compiles to the same code as an ordinary image of that type.
+                if constexpr (std::is_same_v<std::remove_cvref_t<decltype(sharp)>,
+                                             AmdGpu::Image>) {
+                    func(spec, desc, sharp);
+                }
                 binding++;
                 continue;
             }

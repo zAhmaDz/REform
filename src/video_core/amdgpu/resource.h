@@ -178,10 +178,10 @@ struct Image {
 
     u64 depth : 13;
     u64 pitch : 14;
-    u64 : 5;
+    u64 reserved0 : 5;
     u64 base_array : 13;
     u64 last_array : 13;
-    u64 : 6;
+    u64 reserved1 : 6;
     u64 min_lod_warn : 12;
     u64 counter_bank_id : 8;
     u64 lod_hw_cnt_en : 1;
@@ -193,7 +193,7 @@ struct Image {
     u64 color_transform : 1;
     /// Neo-mode only
     u64 alt_tile_mode : 1;
-    u64 : 39;
+    u64 reserved2 : 39;
 
     static constexpr Image Null(bool is_depth) {
         Image image{};
@@ -210,6 +210,35 @@ struct Image {
 
     bool Valid() const {
         return (type & 0x8u) != 0;
+    }
+
+    /// Shaders may declare texture slots that the game never fills in. Hardware ignores a slot
+    /// until it is sampled, but every declared slot is bound here, so leftover data has to be
+    /// recognized and treated as an empty slot.
+    bool Plausible() const {
+        if (!Valid() || Address() >= (1ULL << 40)) {
+            return false;
+        }
+        // 15, 23-31 and 42-43 are reserved, 44 and up are not regular texture formats.
+        if (data_format == 15 || (data_format >= 23 && data_format <= 31) ||
+            (data_format >= 42 && data_format <= 43) || data_format >= 57) {
+            return false;
+        }
+        if (GetTileMode() > TileMode::Thick3DXThick) {
+            return false;
+        }
+        if (GetType() == ImageType::Color2DMsaa || GetType() == ImageType::Color2DMsaaArray) {
+            if (last_level > 3) {
+                return false;
+            }
+        } else if (base_level > last_level) {
+            return false;
+        }
+        if (reserved0 != 0 || reserved1 != 0 || reserved2 != 0) {
+            return false;
+        }
+        // Rows are padded for alignment, or to a power of two, never by more than this.
+        return pitch >= width && pitch <= width * 2 + 512;
     }
 
     VAddr Address() const {
@@ -478,6 +507,12 @@ struct Sampler {
     bool Valid() const {
         return max_aniso.Value() <= AnisoRatio::Sixteen && filter_mode.Value() <= FilterMode::Max &&
                mip_filter.Value() <= MipFilter::Linear;
+    }
+
+    /// Like Image::Plausible, for sampler slots that were never filled in.
+    bool Plausible() const {
+        return Valid() && unused0.Value() == 0 && ((raw1 >> 44) & 0x3ffff) == 0 &&
+               min_lod.Value() <= max_lod.Value();
     }
 
     bool operator==(const Sampler& other) const noexcept {
