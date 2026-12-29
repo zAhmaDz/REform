@@ -924,6 +924,10 @@ set(COMMON src/common/logging/classes.cpp
            src/common/memory_patcher.h
            src/common/memory_patcher.cpp
            src/deformers/port_settings.cpp
+           src/deformers/frame_log.cpp
+           src/deformers/frame_log.h
+           src/deformers/game_input.cpp
+           src/deformers/game_input.h
            src/deformers/port_settings.h
            src/common/multi_level_page_table.h
            ${CMAKE_CURRENT_BINARY_DIR}/src/common/scm_rev.cpp
@@ -1554,6 +1558,9 @@ if (WIN32)
         target_link_options(shadps4 PRIVATE /MANIFEST:NO)
         # A game window only, without a console
         target_link_options(shadps4 PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
+        # Symbols in a separate file, for profiling and crash reports
+        target_compile_options(shadps4 PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-gline-tables-only>)
+        target_link_options(shadps4 PRIVATE /DEBUG:FULL /OPT:REF /OPT:ICF)
     endif()
 endif()
 

@@ -63,6 +63,9 @@ PortSettings Load() {
     read("volume", s.volume);
     read("player_name", s.player_name);
     read("detailed_log", s.detailed_log);
+    read("button_icons", s.button_icons);
+    read("keyboard_as_gamepad", s.keyboard_as_gamepad);
+    read("frame_log", s.frame_log);
     read("msaa", s.msaa);
     read("temporal_aa", s.temporal_aa);
     read("shadow_resolution", s.shadow_resolution);
@@ -198,11 +201,13 @@ void ConfigureRuntime() {
     config.SetInternalScreenWidth(s.render_width);
     config.SetInternalScreenHeight(s.render_height);
     config.SetPresentMode(s.vsync ? "Fifo" : "Mailbox");
-    // A frame is shown on every other tick of the emulated display.
-    config.SetVblankFrequency(s.fps_limit == 0 ? 1000 : s.fps_limit * 2);
+    // Frames don't wait for the emulated display, see VideoOutDriver::PresentThread.
+    config.SetVblankFrequency(240);
     config.SetShowFpsCounter(s.show_fps);
     config.SetVolumeSlider(s.volume);
 
+    // Keeps compiled shaders, which avoids hitches the next time.
+    config.SetPipelineCacheEnabled(true);
     config.SetDumpShaders(false);
     config.SetLogFilter(s.detailed_log ? "" : "*:Error");
     config.SetLogSync(s.detailed_log);

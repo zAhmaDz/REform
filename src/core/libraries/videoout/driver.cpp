@@ -9,6 +9,8 @@
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/videoout/driver.h"
 #include "core/libraries/videoout/videoout_error.h"
+#include "deformers/frame_log.h"
+#include "deformers/port_settings.h"
 #include "imgui/renderer/imgui_core.h"
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
@@ -326,7 +328,7 @@ void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_
         frame = presenter->PrepareFrame(group, buffer.address_left);
     }
 
-    std::scoped_lock lock{mutex};
+    std::unique_lock lock{mutex};
     requests.push({
         .frame = frame,
         .port = port,
@@ -334,79 +336,88 @@ void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_
         .index = index,
         .eop = is_eop,
     });
+    lock.unlock();
+    request_cv.notify_one();
 }
 
 void VideoOutDriver::PresentThread(std::stop_token token) {
+    using Clock = std::chrono::steady_clock;
     const std::chrono::nanoseconds vblank_period(1000000000 /
                                                  EmulatorSettings.GetVblankFrequency());
+    const u32 fps_limit = Deformers::Settings().fps_limit;
+    const std::chrono::nanoseconds frame_period(fps_limit == 0 ? 0 : 1000000000 / fps_limit);
 
     Common::SetCurrentThreadName("shadPS4:PresentThread");
     Common::SetCurrentThreadRealtime(vblank_period);
 
-    Common::AccurateTimer timer{vblank_period};
+    const auto signal_vblank = [this] {
+        // Needs lock here as can be concurrently read by `sceVideoOutGetVblankStatus`
+        std::scoped_lock lock{main_port.vo_mutex};
+        auto& vblank_status = main_port.vblank_status;
 
-    const auto receive_request = [this] -> Request {
-        std::scoped_lock lk{mutex};
-        if (!requests.empty()) {
-            const auto request = requests.front();
-            requests.pop();
-            return request;
+        // Trigger vblank events for the port
+        for (auto event : main_port.vblank_events) {
+            auto equeue = Kernel::GetEqueue(event);
+            if (equeue != nullptr) {
+                equeue->TriggerEvent(
+                    static_cast<u64>(OrbisVideoOutInternalEventId::Vblank),
+                    Kernel::OrbisKernelEvent::Filter::VideoOut,
+                    reinterpret_cast<void*>(static_cast<u64>(OrbisVideoOutInternalEventId::Vblank) |
+                                            (vblank_status.count << 16)));
+            }
         }
-        return {};
+
+        // Update vblank status
+        vblank_status.count++;
+        vblank_status.process_time = Core::GetGuestProcessTime();
+        vblank_status.tsc = Core::ReadGuestTsc();
+        main_port.vblank_cv.notify_all();
     };
 
+    // Frames are shown as soon as they are ready instead of at the next vblank, which would round
+    // their time up to a multiple of its period. Only the frame limit delays them.
+    auto next_vblank = Clock::now() + vblank_period;
+    auto next_frame = Clock::now();
+    auto last_present = Clock::now();
     while (!token.stop_requested()) {
-        timer.Start();
-
-        if (DebugState.IsGuestThreadsPaused()) {
-            DrawLastFrame();
-            timer.End();
-            continue;
-        }
-
-        // Check if it's time to take a request.
-        auto& vblank_status = main_port.vblank_status;
-        if (vblank_status.count % (main_port.flip_rate + 1) == 0) {
-            const auto request = receive_request();
-            if (!request) {
-                if (timer.GetTotalWait().count() < 0) { // Dont draw too fast
-                    if (!main_port.is_open) {
-                        DrawBlankFrame();
-                    } else if (ImGui::Core::MustKeepDrawing()) {
-                        DrawLastFrame();
-                    }
-                }
-            } else {
-                Flip(request);
-                FRAME_END;
-            }
-        }
-
+        Request request{};
         {
-            // Needs lock here as can be concurrently read by `sceVideoOutGetVblankStatus`
-            std::scoped_lock lock{main_port.vo_mutex};
-
-            // Trigger flip events for the port
-            for (auto event : main_port.vblank_events) {
-                auto equeue = Kernel::GetEqueue(event);
-                if (equeue != nullptr) {
-                    equeue->TriggerEvent(
-                        static_cast<u64>(OrbisVideoOutInternalEventId::Vblank),
-                        Kernel::OrbisKernelEvent::Filter::VideoOut,
-                        reinterpret_cast<void*>(
-                            static_cast<u64>(OrbisVideoOutInternalEventId::Vblank) |
-                            (vblank_status.count << 16)));
-                }
+            std::unique_lock lock{mutex};
+            request_cv.wait_until(lock, next_vblank, [this] {
+                return !requests.empty() && !DebugState.IsGuestThreadsPaused();
+            });
+            if (!requests.empty() && !DebugState.IsGuestThreadsPaused()) {
+                request = requests.front();
+                requests.pop();
             }
-
-            // Update vblank status
-            vblank_status.count++;
-            vblank_status.process_time = Core::GetGuestProcessTime();
-            vblank_status.tsc = Core::ReadGuestTsc();
-            main_port.vblank_cv.notify_all();
         }
 
-        timer.End();
+        if (request) {
+            if (const auto wait = next_frame - Clock::now(); wait.count() > 0) {
+                Common::AccurateSleep(std::chrono::duration_cast<std::chrono::nanoseconds>(wait),
+                                      nullptr, false);
+            }
+            // Keeps the pace after a slightly late frame, but doesn't rush after a long one.
+            next_frame = std::max(next_frame + frame_period, Clock::now());
+            Flip(request);
+            last_present = Clock::now();
+            Deformers::LogFrame();
+            FRAME_END;
+        } else if (Clock::now() - last_present > std::chrono::milliseconds{16}) {
+            last_present = Clock::now();
+            if (DebugState.IsGuestThreadsPaused()) {
+                DrawLastFrame();
+            } else if (!main_port.is_open) {
+                DrawBlankFrame();
+            } else if (ImGui::Core::MustKeepDrawing()) {
+                DrawLastFrame();
+            }
+        }
+
+        if (const auto now = Clock::now(); now >= next_vblank) {
+            signal_vblank();
+            next_vblank = std::max(next_vblank + vblank_period, now);
+        }
     }
 }
 

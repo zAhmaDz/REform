@@ -34,8 +34,10 @@ GraphicsPipeline::GraphicsPipeline(
     vk::PipelineCache pipeline_cache, std::span<const Shader::Info*, MaxShaderStages> infos,
     std::span<const Shader::RuntimeInfo, MaxShaderStages> runtime_infos,
     const Shader::Gcn::FetchShaderData* fetch_shader_, std::span<const vk::ShaderModule> modules,
-    SerializationSupport& sdata, bool preloading)
-    : Pipeline{instance, scheduler, desc_heap, profile, pipeline_cache}, key{key_} {
+    SerializationSupport& sdata, bool preloading,
+    bool allow_deferred)
+    : Pipeline{instance, scheduler, desc_heap, profile, pipeline_cache}, key{key_},
+      pipeline_cache{pipeline_cache} {
     if (fetch_shader_) {
         fetch_shader = *fetch_shader_;
     }
@@ -63,6 +65,23 @@ GraphicsPipeline::GraphicsPipeline(
                "Failed to create graphics pipeline layout: {}", vk::to_string(layout_result));
     pipeline_layout = std::move(layout);
     SetObjectName(device, *pipeline_layout, "Graphics PipelineLayout {}", debug_str);
+
+    ready = Build(runtime_infos, modules, sdata, preloading, allow_deferred);
+}
+
+void GraphicsPipeline::FinishBuild(std::span<const Shader::RuntimeInfo, MaxShaderStages> runtime_infos,
+                                   std::span<const vk::ShaderModule> modules,
+                                   SerializationSupport& sdata) {
+    Build(runtime_infos, modules, sdata, true, false);
+    ready.store(true, std::memory_order_release);
+}
+
+bool GraphicsPipeline::Build(std::span<const Shader::RuntimeInfo, MaxShaderStages> runtime_infos,
+                             std::span<const vk::ShaderModule> modules, SerializationSupport& sdata,
+                             bool preloading, bool allow_deferred) {
+    const vk::Device device = instance.GetDevice();
+    const auto infos = std::span{stages}.first<MaxShaderStages>();
+    const auto debug_str = GetDebugString();
 
     if (!preloading) {
         VertexInputs<AmdGpu::Buffer> guest_buffers;
@@ -274,7 +293,7 @@ GraphicsPipeline::GraphicsPipeline(
     }
 
     std::array<vk::SampleCountFlagBits, AmdGpu::NUM_COLOR_BUFFERS> color_samples;
-    std::ranges::transform(key.color_samples, color_samples.begin(), [&instance](u8 num_samples) {
+    std::ranges::transform(key.color_samples, color_samples.begin(), [this](u8 num_samples) {
         return num_samples ? LiverpoolToVK::NumSamples(num_samples, instance.GetColorSampleCounts())
                            : vk::SampleCountFlagBits::e1;
     });
@@ -402,6 +421,8 @@ GraphicsPipeline::GraphicsPipeline(
 
     const vk::GraphicsPipelineCreateInfo pipeline_info = {
         .pNext = &pipeline_rendering_ci,
+        .flags = allow_deferred ? vk::PipelineCreateFlagBits::eFailOnPipelineCompileRequired
+                                : vk::PipelineCreateFlags{},
         .stageCount = static_cast<u32>(shader_stages.size()),
         .pStages = shader_stages.data(),
         .pVertexInputState = !instance.IsVertexInputDynamicState() ? &vertex_input_info : nullptr,
@@ -419,10 +440,14 @@ GraphicsPipeline::GraphicsPipeline(
 
     auto [pipeline_result, pipe] =
         device.createGraphicsPipelineUnique(pipeline_cache, pipeline_info);
+    if (allow_deferred && pipeline_result == vk::Result::ePipelineCompileRequired) {
+        return false;
+    }
     ASSERT_MSG(pipeline_result == vk::Result::eSuccess, "Failed to create graphics pipeline: {}",
                vk::to_string(pipeline_result));
     pipeline = std::move(pipe);
     SetObjectName(device, *pipeline, "Graphics Pipeline {}", debug_str);
+    return true;
 }
 
 GraphicsPipeline::~GraphicsPipeline() = default;

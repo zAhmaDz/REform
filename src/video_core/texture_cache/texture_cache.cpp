@@ -28,6 +28,27 @@ static constexpr u32 MAX_IMAGES = std::numeric_limits<u16>::max();
 static constexpr u32 MAX_IMAGE_VIEWS = std::numeric_limits<u16>::max();
 static constexpr u32 MAX_SAMPLERS = std::numeric_limits<u16>::max();
 
+// Hash of a sample of the memory of an image, to notice if it was overwritten. Reading all of it
+// took a quarter of the time of the GPU thread.
+static u64 SampleBackingMemory(VAddr virtual_addr, u64 size) {
+    static constexpr u64 SampleSize = 64;
+    static constexpr u64 SampleInterval = 4096;
+    const auto& backing_pages = Core::Memory::Instance()->GetAddressSpace().BackingPages();
+    u64 hash = size;
+    for (u64 offset = 0; offset < size; offset += SampleInterval) {
+        const VAddr address = virtual_addr + offset;
+        const u64 offset_in_page = address & (Core::GUEST_PAGE_SIZE - 1);
+        const u64 sample_size =
+            std::min({SampleSize, size - offset, Core::GUEST_PAGE_SIZE - offset_in_page});
+        u64 sample = 0;
+        if (auto* entry = backing_pages.find(address >> Core::GUEST_PAGE_BITS); entry && *entry) {
+            sample = XXH3_64bits(*entry + offset_in_page, sample_size);
+        }
+        hash = HashCombine(hash, sample);
+    }
+    return hash;
+}
+
 static u64 HashBackingMemory(VAddr virtual_addr, u64 size) {
     static constexpr std::array<u8, Core::GUEST_PAGE_SIZE> zeros{};
     auto* state = XXH3_createState();
@@ -255,7 +276,7 @@ void TextureCache::MarkAsMaybeGpuDirty(VAddr addr, size_t size) {
     ForEachImageInRegion(addr, size, [&](ImageId image_id, Image& image) {
         if (image.gpu_hash == 0) {
             // Read backing pages directly, without faulting through the guest readback path.
-            image.gpu_hash = HashBackingMemory(image.info.guest_address, image.info.guest_size);
+            image.gpu_hash = SampleBackingMemory(image.info.guest_address, image.info.guest_size);
         }
     });
 }
@@ -1176,7 +1197,7 @@ void TextureCache::GarbageCollectImages() {
 
         for (const auto& image_id : maybe_download) {
             const auto& image = slot_images[image_id];
-            const u64 hash = HashBackingMemory(image.info.guest_address, image.info.guest_size);
+            const u64 hash = SampleBackingMemory(image.info.guest_address, image.info.guest_size);
             if (image.gpu_hash == hash) {
                 download_queue.push_back(image_id);
             } else {

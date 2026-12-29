@@ -7,8 +7,10 @@
 #include "common/hash.h"
 #include "common/io_file.h"
 #include "common/path_util.h"
+#include "common/thread.h"
 #include "core/debug_state.h"
 #include "core/emulator_settings.h"
+#include "deformers/frame_log.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/info.h"
 #include "shader_recompiler/recompiler.h"
@@ -402,6 +404,43 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
 
 PipelineCache::~PipelineCache() = default;
 
+PipelineCompiler::PipelineCompiler() {
+    const u32 num_threads = std::clamp(std::thread::hardware_concurrency() / 4, 1u, 4u);
+    for (u32 i = 0; i < num_threads; ++i) {
+        threads.emplace_back([this](std::stop_token token) { Run(token); });
+    }
+}
+
+void PipelineCompiler::Queue(Job&& job) {
+    {
+        std::scoped_lock lock{mutex};
+        jobs.push(std::move(job));
+    }
+    added.notify_one();
+}
+
+void PipelineCompiler::Run(std::stop_token token) {
+    Common::SetCurrentThreadName("shadPS4:PipelineCompiler");
+    Common::SetCurrentThreadPriority(Common::ThreadPriority::Low);
+    while (true) {
+        std::unique_lock lock{mutex};
+        if (!added.wait(lock, token, [this] { return !jobs.empty(); })) {
+            return;
+        }
+        Job job = std::move(jobs.front());
+        jobs.pop();
+        lock.unlock();
+        job.pipeline->FinishBuild(job.runtime_infos, job.modules, job.sdata);
+    }
+}
+
+/// Objects of the scene can appear a moment later. Effects on the whole screen can't, the picture
+/// would flash.
+static bool CanDefer(const GraphicsPipelineKey& key) {
+    return key.z_format != AmdGpu::DepthBuffer::ZFormat::Invalid &&
+           key.prim_type != AmdGpu::PrimitiveType::RectList;
+}
+
 const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectParams params) {
     draw_indirect_params = params;
     if (!RefreshGraphicsKey()) {
@@ -412,10 +451,14 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
         const auto pipeline_hash = std::hash<GraphicsPipelineKey>{}(graphics_key);
         LOG_INFO(Render_Vulkan, "Compiling graphics pipeline {:#x}", pipeline_hash);
 
+        const Deformers::CompileTimer timer{};
         GraphicsPipeline::SerializationSupport sdata{};
         it.value() = std::make_unique<GraphicsPipeline>(
             instance, scheduler, desc_heap, profile, graphics_key, *pipeline_cache, infos,
-            runtime_infos, fetch_shader, modules, sdata, false);
+            runtime_infos, fetch_shader, modules, sdata, false, CanDefer(graphics_key));
+        if (!it->second->IsReady()) {
+            compiler.Queue({it->second.get(), runtime_infos, modules, sdata});
+        }
 
         RegisterPipelineData(graphics_key, pipeline_hash, sdata);
         ++num_new_pipelines;
@@ -429,7 +472,8 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
             }
         }
     }
-    return it->second.get();
+    // Leave the object out until the driver has compiled its shaders.
+    return it->second->IsReady() ? it->second.get() : nullptr;
 }
 
 const ComputePipeline* PipelineCache::GetComputePipeline() {
@@ -441,6 +485,7 @@ const ComputePipeline* PipelineCache::GetComputePipeline() {
         const auto pipeline_hash = std::hash<ComputePipelineKey>{}(compute_key);
         LOG_INFO(Render_Vulkan, "Compiling compute pipeline {:#x}", pipeline_hash);
 
+        const Deformers::CompileTimer timer{};
         ComputePipeline::SerializationSupport sdata{};
         it.value() = std::make_unique<ComputePipeline>(instance, scheduler, desc_heap, profile,
                                                        *pipeline_cache, compute_key, *infos[0],
@@ -685,6 +730,7 @@ bool PipelineCache::RefreshComputeKey() {
 vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::RuntimeInfo& runtime_info,
                                               const std::span<const u32>& code, size_t perm_idx,
                                               Shader::Backend::Bindings& binding) {
+    const Deformers::CompileTimer timer{};
     LOG_INFO(Render_Vulkan, "Compiling {} shader {:#x} {}", info.hw_stage, info.pgm_hash,
              perm_idx != 0 ? "(permutation)" : "");
     DumpShader(code, info.pgm_hash, info.hw_stage, perm_idx, "bin");

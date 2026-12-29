@@ -27,6 +27,12 @@ struct PortSettings {
     std::string player_name = "Player";
     // Writes a detailed log file, for troubleshooting.
     bool detailed_log = false;
+    // Button icons while a gamepad is used: xbox, playstation or auto (by the type of gamepad).
+    std::string button_icons = "xbox";
+    // Plays a gamepad with the keyboard instead of using the keyboard controls of the game.
+    bool keyboard_as_gamepad = false;
+    // Writes the time of each frame to a file, to measure performance.
+    bool frame_log = false;
 
     bool msaa = true;
     bool temporal_aa = true;

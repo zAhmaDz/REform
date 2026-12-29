@@ -1,0 +1,252 @@
+// SPDX-FileCopyrightText: Copyright 2026 Deformers Port
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstring>
+#include <mutex>
+#include <SDL3/SDL.h>
+
+#include "deformers/game_input.h"
+#include "deformers/port_settings.h"
+
+namespace Deformers {
+
+// Addresses in version 1.05 of the game.
+constexpr u32 ReadKeyboard = 0x24d4f0;
+constexpr u32 ReadMouse = 0x24d7d0;
+constexpr u32 KeyTable = 0x869970;    // HID usage to key number of the game, u16
+constexpr u32 SelectIconStyle = 0x3d439c; // mov esi, 1: always the PlayStation button icons
+constexpr u32 FreeCode = ReadMouse + 16;  // rest of a function that is replaced
+constexpr u32 PlatformName = 0x85d253; // "ps4", seen by the menu scripts
+
+constexpr u32 GameClient = 0xe333c0;   // pointer to the object with the settings of the game
+constexpr u32 ClientConfig = 0x60;    // offset of client_config.json in it
+
+// Calls in the functions that show and change the key bindings. They pass a null pointer in place
+// of the settings.
+constexpr std::array<u32, 14> BindingCalls{
+    0x3db3dc, 0x3db6b1, 0x3db6e6, 0x3db71f, 0x3db93e, 0x3db973, 0x3db9a5,
+    0x3db9c9, 0x3e0117, 0x3e015f, 0x3e01d8, 0x3e029b, 0x3e02f6, 0x3e03ee,
+};
+
+constexpr u32 NumKeys = 128;
+
+enum class Icons : u32 { Xbox = 0, PlayStation = 1, Keyboard = 2 };
+
+// The state of the mouse as the game stores it.
+struct GameMouse {
+    float x, y;
+    float wheel, wheel_x;
+    float absolute_x, absolute_y;
+    std::array<float, 5> buttons;
+};
+static_assert(sizeof(GameMouse) == 44);
+
+static u8* game_image{};
+
+static std::mutex mouse_mutex;
+static GameMouse mouse{};
+static std::array<bool, 5> pressed{}; // since the last read, so that short clicks aren't lost
+static std::array<bool, 5> held{};
+
+static std::atomic<bool> mouse_look{};
+static std::atomic<bool> using_keyboard{};
+static std::atomic<u32> icon_style{};
+
+struct KeyState {
+    u64 unknown;
+    std::array<u64, 2> bits;
+};
+
+static s32 PS4_SYSV_ABI OnReadKeyboard(u64 index, KeyState* out) {
+    if (index != 0) {
+        return 4; // no such keyboard
+    }
+    *out = {};
+    // SDL releases all keys when the window loses the focus.
+    s32 num_keys{};
+    const bool* keys = SDL_GetKeyboardState(&num_keys);
+    for (u32 usage = 4; usage < 232 && usage < static_cast<u32>(num_keys); ++usage) {
+        u16 key;
+        std::memcpy(&key, game_image + KeyTable + usage * sizeof(u16), sizeof(key));
+        if (keys[usage] && key < NumKeys) {
+            out->bits[key / 64] |= 1ULL << (key % 64);
+        }
+    }
+    return 0;
+}
+
+static s32 PS4_SYSV_ABI OnReadMouse(u8* device) {
+    std::scoped_lock lock{mouse_mutex};
+    for (u32 i = 0; i < mouse.buttons.size(); ++i) {
+        mouse.buttons[i] = held[i] || pressed[i] ? 1.0f : 0.0f;
+        pressed[i] = false;
+    }
+    std::memcpy(device + 0x30, &mouse, sizeof(mouse));
+    mouse.x = mouse.y = mouse.wheel = mouse.wheel_x = 0.0f;
+    return 0;
+}
+
+static void Redirect(u32 offset, void* target) {
+    // movabs rax, target; jmp rax
+    std::array<u8, 12> code{0x48, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xe0};
+    std::memcpy(code.data() + 2, &target, sizeof(target));
+    std::memcpy(game_image + offset, code.data(), code.size());
+}
+
+static Icons GamepadIcons() {
+    const auto& wanted = Settings().button_icons;
+    if (wanted == "playstation") {
+        return Icons::PlayStation;
+    }
+    if (wanted == "auto") {
+        s32 count{};
+        SDL_JoystickID* ids = SDL_GetGamepads(&count);
+        const auto type = count > 0 ? SDL_GetGamepadTypeForID(ids[0]) : SDL_GAMEPAD_TYPE_UNKNOWN;
+        SDL_free(ids);
+        if (type == SDL_GAMEPAD_TYPE_PS3 || type == SDL_GAMEPAD_TYPE_PS4 ||
+            type == SDL_GAMEPAD_TYPE_PS5) {
+            return Icons::PlayStation;
+        }
+    }
+    return Icons::Xbox;
+}
+
+static void SelectIcons(Icons icons) {
+    icon_style = static_cast<u32>(icons);
+}
+
+static void ConnectIconStyle() {
+    // The code of the game can't be changed while it runs, so make it read our variable.
+    // movabs rsi, &icon_style; mov esi, [rsi]; ret
+    std::array<u8, 13> code{0x48, 0xbe, 0, 0, 0, 0, 0, 0, 0, 0, 0x8b, 0x36, 0xc3};
+    const void* variable = &icon_style;
+    std::memcpy(code.data() + 2, &variable, sizeof(variable));
+    std::memcpy(game_image + FreeCode, code.data(), code.size());
+
+    game_image[SelectIconStyle] = 0xe8; // call
+    const u32 distance = FreeCode - (SelectIconStyle + 5);
+    std::memcpy(game_image + SelectIconStyle + 1, &distance, sizeof(distance));
+}
+
+static void ConnectBindings() {
+    u32 stub = FreeCode + 16;
+    for (const u32 call : BindingCalls) {
+        s32 target;
+        std::memcpy(&target, game_image + call + 1, sizeof(target));
+        target += call + 5;
+
+        // mov rdi, [rip + GameClient]; add rdi, ClientConfig; jmp target
+        std::array<u8, 16> code{0x48, 0x8b, 0x3d, 0, 0, 0, 0, 0x48, 0x83, 0xc7, ClientConfig, 0xe9};
+        const u32 client = GameClient - (stub + 7);
+        const u32 distance = target - (stub + 16);
+        std::memcpy(code.data() + 3, &client, sizeof(client));
+        std::memcpy(code.data() + 12, &distance, sizeof(distance));
+        std::memcpy(game_image + stub, code.data(), code.size());
+
+        const u32 to_stub = stub - (call + 5);
+        std::memcpy(game_image + call + 1, &to_stub, sizeof(to_stub));
+        stub += code.size();
+    }
+}
+
+void ConnectInput(u8* image) {
+    game_image = image;
+    Redirect(ReadMouse, reinterpret_cast<void*>(&OnReadMouse));
+    ConnectIconStyle();
+    if (Settings().keyboard_as_gamepad) {
+        SelectIcons(GamepadIcons());
+        return;
+    }
+    Redirect(ReadKeyboard, reinterpret_cast<void*>(&OnReadKeyboard));
+    std::memcpy(image + PlatformName, "win", 3);
+    ConnectBindings();
+    const bool has_gamepad = SDL_HasGamepad();
+    using_keyboard = !has_gamepad;
+    SelectIcons(has_gamepad ? GamepadIcons() : Icons::Keyboard);
+}
+
+static void UseKeyboard(bool keyboard) {
+    if (using_keyboard.exchange(keyboard) != keyboard) {
+        SelectIcons(keyboard ? Icons::Keyboard : GamepadIcons());
+    }
+}
+
+bool ProcessInputEvent(SDL_Window* window, const SDL_Event& event) {
+    if (game_image == nullptr || Settings().keyboard_as_gamepad) {
+        return false;
+    }
+    switch (event.type) {
+    case SDL_EVENT_WINDOW_FOCUS_LOST: {
+        std::scoped_lock lock{mouse_mutex};
+        held = pressed = {};
+        return false;
+    }
+    case SDL_EVENT_MOUSE_MOTION: {
+        s32 width{}, height{};
+        SDL_GetWindowSize(window, &width, &height);
+        std::scoped_lock lock{mouse_mutex};
+        mouse.x += event.motion.xrel;
+        mouse.y += event.motion.yrel;
+        if (!mouse_look && width > 0 && height > 0) {
+            // The picture keeps its shape, with black bars if the window has another one.
+            const auto& s = Settings();
+            const float scale = std::min(static_cast<float>(width) / s.render_width,
+                                         static_cast<float>(height) / s.render_height);
+            mouse.absolute_x = std::clamp(
+                (event.motion.x - (width - s.render_width * scale) / 2) / scale, 0.0f,
+                static_cast<float>(s.render_width - 1));
+            mouse.absolute_y = std::clamp(
+                (event.motion.y - (height - s.render_height * scale) / 2) / scale, 0.0f,
+                static_cast<float>(s.render_height - 1));
+        }
+        return true;
+    }
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP: {
+        // Order of the game: left, right, center, extra 1, extra 2.
+        static constexpr std::array<u32, 6> Order{0, 0, 2, 1, 3, 4};
+        if (event.button.button < Order.size()) {
+            const u32 index = Order[event.button.button];
+            std::scoped_lock lock{mouse_mutex};
+            held[index] = event.button.down;
+            pressed[index] |= event.button.down;
+        }
+        UseKeyboard(true);
+        return true;
+    }
+    case SDL_EVENT_MOUSE_WHEEL: {
+        std::scoped_lock lock{mouse_mutex};
+        mouse.wheel += event.wheel.y;
+        mouse.wheel_x += event.wheel.x;
+        return true;
+    }
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP: {
+        const auto key = event.key.scancode;
+        const bool toggle_fullscreen =
+            key == SDL_SCANCODE_RETURN && (event.key.mod & SDL_KMOD_ALT) != 0;
+        if (toggle_fullscreen && event.key.down && !event.key.repeat) {
+            SDL_SetWindowFullscreen(window,
+                                    (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) == 0);
+        }
+        UseKeyboard(true);
+        // The function keys have other uses.
+        return key < SDL_SCANCODE_F1 || key > SDL_SCANCODE_F12;
+    }
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        UseKeyboard(false);
+        return false;
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        if (std::abs(static_cast<s32>(event.gaxis.value)) > 16000) {
+            UseKeyboard(false);
+        }
+        return false;
+    default:
+        return false;
+    }
+}
+
+} // namespace Deformers

@@ -37,6 +37,7 @@
 #include <core/emulator_settings.h>
 #include "core/libraries/keyboard/keyboard.h"
 #include "core/libraries/mouse/sdl_mouse.h"
+#include "deformers/game_input.h"
 
 CMRC_DECLARE(res);
 
@@ -213,6 +214,9 @@ void WindowSDL::WaitEvent() {
     }
     controllers.FlushPendingNotifications();
 
+    if (Deformers::ProcessInputEvent(window, event)) {
+        return;
+    }
     if (Libraries::Ime::ProcessImeKeyboardEvent(event)) {
         return;
     }

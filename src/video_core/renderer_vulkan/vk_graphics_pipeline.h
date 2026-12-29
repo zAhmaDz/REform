@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <boost/container/static_vector.hpp>
 #include <xxhash.h>
 
@@ -98,8 +99,18 @@ public:
                      std::span<const Shader::RuntimeInfo, MaxShaderStages> runtime_infos,
                      const Shader::Gcn::FetchShaderData* fetch_shader,
                      std::span<const vk::ShaderModule> modules, SerializationSupport& sdata,
-                     bool preloading);
+                     bool preloading, bool allow_deferred = false);
     ~GraphicsPipeline();
+
+    /// False while the driver still has to compile the pipeline, see FinishBuild.
+    bool IsReady() const noexcept {
+        return ready.load(std::memory_order_acquire);
+    }
+
+    /// Compiles a pipeline that was created with allow_deferred and isn't ready. Can be called from
+    /// another thread, with the data that the constructor used and changed.
+    void FinishBuild(std::span<const Shader::RuntimeInfo, MaxShaderStages> runtime_infos,
+                     std::span<const vk::ShaderModule> modules, SerializationSupport& sdata);
 
     const Shader::Gcn::FetchShaderData& GetFetchShader() const noexcept {
         return fetch_shader;
@@ -118,10 +129,15 @@ public:
 
 private:
     void BuildDescSetLayout(bool preloading);
+    bool Build(std::span<const Shader::RuntimeInfo, MaxShaderStages> runtime_infos,
+               std::span<const vk::ShaderModule> modules, SerializationSupport& sdata,
+               bool preloading, bool allow_deferred);
 
 private:
     GraphicsPipelineKey key;
     Shader::Gcn::FetchShaderData fetch_shader{};
+    vk::PipelineCache pipeline_cache{};
+    std::atomic<bool> ready{};
 };
 
 struct ClipDistanceShaderKey {

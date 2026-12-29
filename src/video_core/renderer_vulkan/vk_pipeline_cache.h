@@ -3,8 +3,12 @@
 
 #pragma once
 
+#include <condition_variable>
+#include <mutex>
+#include <queue>
 #include <variant>
 #include <tsl/robin_map.h>
+#include "common/polyfill_thread.h"
 #include "shader_recompiler/profile.h"
 #include "shader_recompiler/recompiler.h"
 #include "shader_recompiler/specialization.h"
@@ -68,6 +72,29 @@ struct DrawIndirectParams {
     u16 vertex_sgpr_offset;
     u32 instance_sgpr_offset;
     bool is_indirect;
+};
+
+/// Compiles pipelines on other threads, because the driver can need half a second for one.
+class PipelineCompiler {
+public:
+    struct Job {
+        GraphicsPipeline* pipeline;
+        std::array<Shader::RuntimeInfo, MaxShaderStages> runtime_infos;
+        std::array<vk::ShaderModule, MaxShaderStages> modules;
+        GraphicsPipeline::SerializationSupport sdata;
+    };
+
+    PipelineCompiler();
+
+    void Queue(Job&& job);
+
+private:
+    void Run(std::stop_token token);
+
+    std::mutex mutex;
+    std::condition_variable_any added;
+    std::queue<Job> jobs;
+    std::vector<std::jthread> threads;
 };
 
 class PipelineCache {
@@ -144,6 +171,8 @@ private:
     tsl::robin_map<vk::ShaderModule,
                    std::vector<std::variant<GraphicsPipelineKey, ComputePipelineKey>>>
         module_related_pipelines;
+
+    PipelineCompiler compiler; // last, so that it stops before the pipelines are destroyed
 };
 
 } // namespace Vulkan
