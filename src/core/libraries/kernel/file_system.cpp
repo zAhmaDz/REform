@@ -6,6 +6,8 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
+#include <array>
+#include <atomic>
 #include <map>
 #include <mutex>
 #include <unordered_map>
@@ -55,6 +57,8 @@
 #include <sys/select.h>
 #include <sys/stat.h>
 #endif
+
+#include <windows.h>
 
 namespace D = Core::Devices;
 namespace fs = std::filesystem;
@@ -703,6 +707,27 @@ s64 PS4_SYSV_ABI sceKernelWrite(s32 fd, const void* buf, u64 nbytes) {
 
 static thread_local std::vector<u8> file_buf{};
 
+// Recent guest reads, printed by the crash handler.
+struct ReadRecord {
+    const void* buf;
+    u64 requested;
+    s64 returned;
+    s64 offset;
+    u64 tsc;
+    u32 tid;
+};
+static std::array<ReadRecord, 256> read_ring{};
+static std::atomic<u32> read_ring_pos{};
+
+void DumpRecentReads() {
+    const u32 end = read_ring_pos.load();
+    for (u32 i = end > 200 ? end - 200 : 0; i < end; ++i) {
+        const auto& r = read_ring[i % read_ring.size()];
+        LOG_CRITICAL(Kernel_Fs, "read #{} tid={} buf={} req={:#x} got={:#x} off={:#x} tsc={}", i,
+                     r.tid, fmt::ptr(r.buf), r.requested, r.returned, r.offset, r.tsc);
+    }
+}
+
 s64 ReadFile(Core::FileSys::File* file, void* buf, u64 nbytes) {
     if (nbytes == 0) {
         return 0;
@@ -720,6 +745,8 @@ s64 ReadFile(Core::FileSys::File* file, void* buf, u64 nbytes) {
         return bytes;
     }
     std::memcpy(buf, file_buf.data(), bytes);
+    read_ring[read_ring_pos.fetch_add(1) % read_ring.size()] = {
+        buf, nbytes, bytes, file->Tell() - bytes, __rdtsc(), static_cast<u32>(GetCurrentThreadId())};
     return bytes;
 }
 

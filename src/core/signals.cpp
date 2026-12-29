@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <atomic>
 #include <fmt/format.h>
 #include "common/arch.h"
 #include "common/assert.h"
@@ -23,6 +25,10 @@ static constexpr DWORD MS_VC_EXCEPTION = 0x406D1388;
 #include <Zydis/Formatter.h>
 #endif
 #endif
+
+namespace Libraries::Kernel {
+void DumpRecentReads();
+}
 
 namespace Core {
 
@@ -143,6 +149,52 @@ static LONG WINAPI SignalHandler(EXCEPTION_POINTERS* pExp) noexcept {
         use_static_windows_guest_red_zone_protection ? static_protection_exception : true;
     if (report_unhandled) {
         LOG_CRITICAL(Debug, "Unhandled Exception code {:#x} at {}", code, address);
+        if (pExp != nullptr && pExp->ContextRecord != nullptr) {
+            const auto* ctx = pExp->ContextRecord;
+            if (code == EXCEPTION_ACCESS_VIOLATION) {
+                const auto* info = pExp->ExceptionRecord->ExceptionInformation;
+                MEMORY_BASIC_INFORMATION mbi{};
+                VirtualQuery(reinterpret_cast<void*>(info[1]), &mbi, sizeof(mbi));
+                LOG_CRITICAL(Debug,
+                             "Access type {} at {:#x}, region base {} size {:#x} state {:#x} "
+                             "protect {:#x}",
+                             info[0], info[1], mbi.BaseAddress, mbi.RegionSize, mbi.State,
+                             mbi.Protect);
+            }
+            LOG_CRITICAL(Debug, "rax={:#x} rbx={:#x} rcx={:#x} rdx={:#x} rsi={:#x} rdi={:#x}",
+                         ctx->Rax, ctx->Rbx, ctx->Rcx, ctx->Rdx, ctx->Rsi, ctx->Rdi);
+            LOG_CRITICAL(Debug, "rbp={:#x} rsp={:#x} r8={:#x} r9={:#x} r10={:#x} r11={:#x}",
+                         ctx->Rbp, ctx->Rsp, ctx->R8, ctx->R9, ctx->R10, ctx->R11);
+            LOG_CRITICAL(Debug, "r12={:#x} r13={:#x} r14={:#x} r15={:#x}", ctx->R12, ctx->R13,
+                         ctx->R14, ctx->R15);
+            static std::atomic_flag dumped{};
+            if (!dumped.test_and_set()) {
+                LOG_CRITICAL(Debug, "tid={} tsc={}", GetCurrentThreadId(), __rdtsc());
+                const auto dump = [](const char* name, u64 at, u64 size) {
+                    at &= ~7ULL;
+                    MEMORY_BASIC_INFORMATION mbi{};
+                    if (!VirtualQuery(reinterpret_cast<void*>(at), &mbi, sizeof(mbi)) ||
+                        mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+                        return;
+                    }
+                    const u64 end = std::min<u64>(
+                        at + size, reinterpret_cast<u64>(mbi.BaseAddress) + mbi.RegionSize);
+                    for (u64 p = at; p + 32 <= end; p += 32) {
+                        const auto* q = reinterpret_cast<const u64*>(p);
+                        LOG_CRITICAL(Debug, "{} {:#x}: {:016x} {:016x} {:016x} {:016x}", name, p,
+                                     q[0], q[1], q[2], q[3]);
+                    }
+                };
+                dump("r15", ctx->R15, 0x300);
+                dump("r13", ctx->R13, 0x340);
+                dump("rbp", ctx->Rbp - 0x120, 0x1c0);
+                dump("rdi", ctx->Rdi - 0x40, 0x80);
+                Libraries::Kernel::DumpRecentReads();
+                Sleep(500);
+            } else {
+                Sleep(4000); // Let the first crashing thread finish its report.
+            }
+        }
         Common::Singleton<Core::Emulator>::Instance()->Shutdown();
     }
 

@@ -96,6 +96,14 @@ constexpr size_t GetSurfaceFormatTableIndex(AmdGpu::DataFormat data_format,
     return result;
 }
 
+/// True when the data/number format pair names a format the renderer can create.
+inline bool IsSurfaceFormatSupported(AmdGpu::DataFormat data_format,
+                                     AmdGpu::NumberFormat num_format) noexcept {
+    const size_t index = GetSurfaceFormatTableIndex(data_format, num_format);
+    return index < surface_format_table.size() &&
+           surface_format_table[index] != vk::Format::eUndefined;
+}
+
 constexpr vk::Format SurfaceFormat(AmdGpu::DataFormat data_format,
                                    AmdGpu::NumberFormat num_format) noexcept {
     vk::Format result = surface_format_table[GetSurfaceFormatTableIndex(data_format, num_format)];

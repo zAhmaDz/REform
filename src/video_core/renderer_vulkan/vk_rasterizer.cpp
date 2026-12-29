@@ -930,7 +930,8 @@ void Rasterizer::PrepareTextures(const Shader::Info& stage, Shader::Backend::Bin
         }
 
         if (!memory->IsValidGpuMapping(tsharp.Address(), 0) ||
-            !magic_enum::enum_contains(data_fmt) || !magic_enum::enum_contains(num_fmt)) {
+            !magic_enum::enum_contains(data_fmt) || !magic_enum::enum_contains(num_fmt) ||
+            !LiverpoolToVK::IsSurfaceFormatSupported(data_fmt, num_fmt)) {
             LOG_WARNING(Render_Vulkan,
                         "Rejecting invalid T# address={:#x}, pitch={}, width={}, "
                         "data_format={}, num_format={}",
