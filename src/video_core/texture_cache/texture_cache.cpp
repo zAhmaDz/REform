@@ -630,14 +630,14 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
 
     ASSERT(info.guest_address != 0);
 
-    SmallVector<ImageId, 8> image_ids;
-    ForEachImageInRegion(info.guest_address, info.guest_size,
-                         [&](ImageId image_id, Image& image) { image_ids.push_back(image_id); });
-
     ImageId image_id{};
 
     ImageId subrect_source{};
-    // Check for a perfect match first
+    // Check for a perfect match first. It has the same address, so this doesn't need to visit all
+    // pages of the image.
+    SmallVector<ImageId, 8> image_ids;
+    ForEachImageWithAddress(info.guest_address,
+                            [&](ImageId id, Image& image) { image_ids.push_back(id); });
     for (const auto& cache_id : image_ids) {
         auto& cache_image = slot_images[cache_id];
         if (cache_image.info.guest_address != info.guest_address) {
@@ -670,6 +670,9 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
     int view_mip{-1};
     int view_slice{-1};
     if (!image_id) {
+        image_ids.clear();
+        ForEachImageInRegion(info.guest_address, info.guest_size,
+                             [&](ImageId id, Image& image) { image_ids.push_back(id); });
         for (const auto& cache_id : image_ids) {
             view_mip = -1;
             view_slice = -1;

@@ -121,6 +121,29 @@ struct PageManager::Impl {
         locks.reserve(start_page, end_page);
     }
 
+    /// Pages share a lock in groups, taking one for each page costs more than the update itself.
+    static constexpr u64 LOCK_GROUP_BITS = 6;
+
+    void ForEachLock(u64 page_start, u64 page_end, auto&& func) {
+        if (page_start >= page_end) {
+            return;
+        }
+        const u64 last_group = (page_end - 1) >> LOCK_GROUP_BITS;
+        for (u64 group = page_start >> LOCK_GROUP_BITS; group <= last_group; ++group) {
+            if (auto* lock = locks.find(group << LOCK_GROUP_BITS)) {
+                func(*lock);
+            }
+        }
+    }
+
+    void LockPages(u64 page_start, u64 page_end) {
+        ForEachLock(page_start, page_end, [](auto& lock) { lock.lock(); });
+    }
+
+    void UnlockPages(u64 page_start, u64 page_end) {
+        ForEachLock(page_start, page_end, [](auto& lock) { lock.unlock(); });
+    }
+
     void UpdatePageWatchers(VAddr addr, u64 size, PageOp write_op) {
         const u64 page_start = addr >> PM_PAGE_BITS;
         const u64 page_end = Common::DivCeil(addr + size, PM_PAGE_SIZE);
@@ -148,13 +171,12 @@ struct PageManager::Impl {
             EnsurePages(aligned_addr, aligned_end);
         }
 
+        LockPages(page_start, page_end);
         for (u64 page = page_start; page != page_end; ++page) {
             PageState* state = cached_pages.find(page);
             if (!state) {
                 continue;
             }
-
-            locks[page].lock();
 
             const auto old_perms = state->Perms();
             if (page == page_start) {
@@ -186,11 +208,7 @@ struct PageManager::Impl {
         // Add pending (un)protect action
         release_pending();
 
-        for (u64 page = page_start; page != page_end; ++page) {
-            if (auto* lock = locks.find(page)) {
-                lock->unlock();
-            }
-        }
+        UnlockPages(page_start, page_end);
     }
 
     void UpdatePageWatchersForRegion(VAddr base_addr, const Bounds& bounds,
@@ -213,13 +231,12 @@ struct PageManager::Impl {
             }
         };
 
+        LockPages(base_page + page_start, base_page + page_end);
         for (u64 page = page_start; page != page_end; ++page) {
             PageState* state = cached_pages.find(base_page + page);
             if (!state) {
                 continue;
             }
-
-            locks[base_page + page].lock();
 
             const auto old_perms = state->Perms();
             if (page == page_start) {
@@ -255,11 +272,7 @@ struct PageManager::Impl {
         // Add pending (un)protect action
         release_pending();
 
-        for (u64 page = page_start; page != page_end; ++page) {
-            if (auto* lock = locks.find(base_page + page)) {
-                lock->unlock();
-            }
-        }
+        UnlockPages(base_page + page_start, base_page + page_end);
     }
 
     struct PageTraits {
