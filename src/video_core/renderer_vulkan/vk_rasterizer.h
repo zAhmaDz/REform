@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <fstream>
+#include "deformers/upscaler.h"
 #include "common/recursive_lock.h"
 #include "common/sx_lock.h"
 #include "video_core/buffer_cache/buffer_cache.h"
@@ -119,14 +121,16 @@ private:
     void DepthStencilCopy(bool is_depth, bool is_stencil);
     void EliminateFastClear();
 
-    void UpdateDynamicState(const GraphicsPipeline* pipeline, bool is_indexed) const;
-    void UpdateViewportScissorState() const;
+    void UpdateDynamicState(const GraphicsPipeline* pipeline, bool is_indexed);
+    void UpdateViewportScissorState();
     void UpdateDepthStencilState() const;
     void UpdatePrimitiveState(bool is_indexed) const;
     void UpdateRasterizationState() const;
     void UpdateColorBlendingState(const GraphicsPipeline* pipeline) const;
 
     bool FilterDraw();
+
+    bool UpscaleScene(const Shader::Info& temporal_filter);
 
     void BindBuffers(const Shader::Info& stage, Shader::Backend::Bindings& binding,
                      Shader::PushData& push_data);
@@ -143,6 +147,11 @@ private:
     void ResetBindings(bool is_compute);
 
     void FlushPeriodically();
+
+    void TracePass(const Pipeline* pipeline, bool is_compute);
+    bool CopyImageMemory(VAddr dst, VAddr src, u32 num_bytes);
+    void StartTrace();
+    void FinishTrace();
 
     bool IsComputeMetaClear(const Pipeline* pipeline);
     bool IsComputeImageCopy(const Pipeline* pipeline);
@@ -211,6 +220,19 @@ private:
 
     bool attachment_feedback_loop{};
     bool needs_barrier{};
+
+    std::unique_ptr<Deformers::Upscaler> upscaler;
+
+    /// The rest of an image that was copied with its first part.
+    struct {
+        VAddr dst;
+        VAddr src;
+        u64 size;
+    } copied_image{};
+
+    std::ofstream trace_file;
+    vk::UniqueQueryPool trace_times;
+    u32 trace_count{};
 };
 
 } // namespace Vulkan

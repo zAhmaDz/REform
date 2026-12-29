@@ -31,6 +31,8 @@ class Choice {
 class Option {
     public string Name, Hint;
     public List<Choice> Choices;
+    /// Returns why the option can't be changed at the moment, or null.
+    public Func<string> Locked = () => null;
     public Option(string name, string hint, params Choice[] choices) { Name = name; Hint = hint; Choices = choices.ToList(); }
 }
 
@@ -141,9 +143,44 @@ class Launcher {
         return new Option(name, hint, new Choice("Off", key, false), new Choice("On", key, true));
     }
 
-    static Option[] DisplayOptions() {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct DisplayDevice {
+        public int Size;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Description;
+        public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Id;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Key;
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern bool EnumDisplayDevicesW(string device, uint index, ref DisplayDevice result, uint flags);
+
+    static string DlssMissing() {
+        if (!File.Exists(Path.Combine(Root, "nvngx_dlss.dll"))) return "nvngx_dlss.dll is missing next to the launcher.";
+        for (uint i = 0; ; i++) {
+            var device = new DisplayDevice(); device.Size = Marshal.SizeOf(typeof(DisplayDevice));
+            if (!EnumDisplayDevicesW(null, i, ref device, 0)) return "Needs an NVIDIA GeForce RTX graphics card.";
+            if (device.Description.Contains("NVIDIA") && device.Description.Contains("RTX")) return null;
+        }
+    }
+
+    static string FsrMissing() {
+        return File.Exists(Path.Combine(Root, "amd_fidelityfx_vk.dll")) ? null : "amd_fidelityfx_vk.dll is missing next to the launcher.";
+    }
+
+    bool IsSetTo(string name, object value) { return settings.ContainsKey(name) && Equals(settings[name], value); }
+
+    Option[] DisplayOptions() {
+        string dlssMissing = DlssMissing();
+        var upscalers = new List<Choice> { new Choice("Off", "upscaler", "off") };
+        if (dlssMissing == null) upscalers.Add(new Choice("NVIDIA DLSS", "upscaler", "dlss"));
+        if (FsrMissing() == null) upscalers.Add(new Choice("AMD FSR", "upscaler", "fsr"));
+        string upscalerHint = "Draws fewer pixels and rebuilds the full picture. " + (dlssMissing == null ? "DLSS looks best on your graphics card." : "FSR works on every graphics card. DLSS: " + dlssMissing);
         return new[] {
             new Option("Resolution", "How many pixels the game draws. The biggest effect on speed.", Resolutions()),
+            new Option("Upscaling", upscalerHint, upscalers.ToArray()),
+            new Option("Upscaling quality", "Native keeps all pixels, for the cleanest edges. Performance is the fastest.",
+                new Choice("Native", "upscaler_mode", "native"), new Choice("Quality", "upscaler_mode", "quality"), new Choice("Balanced", "upscaler_mode", "balanced"), new Choice("Performance", "upscaler_mode", "performance")) { Locked = () => IsSetTo("upscaler", "off") ? "Turn on upscaling to choose." : null },
             new Option("Window mode", "Borderless is best for most screens.", new Choice("Borderless", "window_mode", "borderless"), new Choice("Fullscreen", "window_mode", "fullscreen"), new Choice("Window", "window_mode", "windowed")),
             new Option("Frame rate limit", "A limit your PC can always hold feels smoother than an unlimited one.", FpsChoices()),
             Switch("V-Sync", "Removes tearing, adds a little delay.", "vsync"),
@@ -151,8 +188,9 @@ class Launcher {
         };
     }
 
-    static Option[] QualityOptions() {
-        return new[] {
+    Option[] QualityOptions() {
+        Func<string> upscaling = () => IsSetTo("upscaler", "off") ? null : "Upscaling does this while it is on.";
+        var options = new[] {
             new Option("Preset", "Sets everything below.", Presets),
             Switch("Edge smoothing (MSAA)", "Smoother edges on characters and scenery.", "msaa"),
             Switch("Temporal smoothing", "Calms flickering in motion.", "temporal_aa"),
@@ -166,6 +204,8 @@ class Launcher {
             Switch("Bloom", "Glow around bright things.", "bloom"),
             Switch("Lens flares", "", "lens_flares"),
         };
+        foreach (var option in options.Where(o => o.Choices[0].Values.Count == 1 && (o.Choices[0].Values.ContainsKey("msaa") || o.Choices[0].Values.ContainsKey("temporal_aa")))) option.Locked = upscaling;
+        return options;
     }
 
     static Option[] ControlOptions() {
@@ -200,7 +240,8 @@ class Launcher {
         row.ColumnDefinitions.Add(new ColumnDefinition()); row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(330) });
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
         text.Children.Add(new TextBlock { Text = option.Name, FontWeight = FontWeights.SemiBold, FontSize = 16 });
-        if (option.Hint != "") text.Children.Add(new TextBlock { Text = option.Hint, FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.FromRgb(0xB9, 0xAB, 0xDD)) });
+        var hint = new TextBlock { Text = option.Hint, FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.FromRgb(0xB9, 0xAB, 0xDD)) };
+        text.Children.Add(hint);
         row.Children.Add(text);
 
         var picker = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -223,8 +264,11 @@ class Launcher {
         back.Click += (s, e) => move(-1); next.Click += (s, e) => move(1);
         refresh.Add(() => {
             int i = option.Choices.FindIndex(Matches);
+            string locked = option.Locked();
             value.Text = i < 0 ? "Custom" : option.Choices[i].Text;
-            back.IsEnabled = i != 0; next.IsEnabled = i != option.Choices.Count - 1;
+            back.IsEnabled = locked == null && i != 0; next.IsEnabled = locked == null && i != option.Choices.Count - 1;
+            row.Opacity = locked == null ? 1 : 0.55;
+            hint.Text = locked ?? option.Hint; hint.Visibility = hint.Text == "" ? Visibility.Collapsed : Visibility.Visible;
         });
         return row;
     }
@@ -330,11 +374,12 @@ class Launcher {
         var logo = Picture(Resource("deformers.png")); Find<Image>("Logo").Source = logo; window.Icon = logo;
         ShowArt();
 
-        var defaults = new Choice("", "window_mode", "borderless", "vsync", false, "show_fps", false, "volume", 100, "player_name", "Player", "detailed_log", false, "button_icons", "xbox", "keyboard_player", false);
+        var defaults = new Choice("", "window_mode", "borderless", "vsync", false, "show_fps", false, "volume", 100, "player_name", "Player", "detailed_log", false, "button_icons", "xbox", "keyboard_player", false, "upscaler", "off", "upscaler_mode", "quality");
         Load();
         foreach (var p in defaults.Values.Concat(Presets[1].Values).Concat(Native().Values).Concat(new[] { new KeyValuePair<string, object>("fps_limit", 0) }))
             if (!settings.ContainsKey(p.Key)) settings[p.Key] = p.Value;
 
+        if ((IsSetTo("upscaler", "dlss") && DlssMissing() != null) || (IsSetTo("upscaler", "fsr") && FsrMissing() != null)) settings["upscaler"] = "off";
         AddTab("Display", () => ShowOptions("Display", "", DisplayOptions()), startPage == "display");
         AddTab("Quality", () => ShowOptions("Quality", "", QualityOptions()), startPage == "quality");
         AddTab("Controls", () => ShowOptions("Controls", "Keyboard, mouse and gamepads all work without setup. Keys can be changed in the game, under Options. Other players join in the main menu with the Menu button of their gamepad.", ControlOptions()), startPage == "controls");

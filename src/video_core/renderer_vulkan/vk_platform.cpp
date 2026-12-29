@@ -23,6 +23,7 @@
 #include "sdl_window.h"
 #include "deformers/port_settings.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
+#include "deformers/upscaler.h"
 
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -195,6 +196,11 @@ std::vector<const char*> GetInstanceExtensions(Frontend::WindowSystemType window
 
     if (window_type != Frontend::WindowSystemType::Headless) {
         extensions.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
+    }
+
+    static const auto upscaler_extensions = Deformers::Upscaler::InstanceExtensions();
+    for (const auto& extension : upscaler_extensions) {
+        extensions.push_back(extension.c_str());
     }
 
     if (EmulatorSettings.IsHdrAllowed()) {

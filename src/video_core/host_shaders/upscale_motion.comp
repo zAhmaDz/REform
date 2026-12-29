@@ -1,0 +1,28 @@
+// SPDX-FileCopyrightText: Copyright 2026 Deformers Port
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#version 450 core
+#extension GL_EXT_samplerless_texture_functions : require
+
+// Enlarges the motion of a smaller scene, which is measured in its pixels.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(binding = 0) uniform texture2D motion;
+layout(binding = 1, rg16_snorm) uniform writeonly image2D result;
+
+layout(push_constant) uniform Constants {
+    uvec2 scene_size;
+    uvec2 output_size;
+};
+
+void main() {
+    if (any(greaterThanEqual(gl_GlobalInvocationID.xy, output_size))) {
+        return;
+    }
+    const vec2 scale = vec2(scene_size) / vec2(output_size);
+    const ivec2 position = min(ivec2((vec2(gl_GlobalInvocationID.xy) + 0.5) * scale),
+                               ivec2(scene_size) - 1);
+    imageStore(result, ivec2(gl_GlobalInvocationID.xy),
+               vec4(texelFetch(motion, position, 0).xy / scale, 0.0, 0.0));
+}

@@ -142,6 +142,10 @@ public:
     /// Retrieves image whose address matches provided
     [[nodiscard]] ImageId FindImageFromRange(VAddr address, size_t size, bool ensure_valid = true);
 
+    /// Copies a color image that was drawn by the GPU to an equal image at another address.
+    /// Returns the size of the image in guest memory, or 0 if there are no such images.
+    u64 CopyEqualImage(VAddr dst, VAddr src);
+
     /// Retrieves an image view with the properties of the specified image id.
     [[nodiscard]] ImageView& FindTexture(ImageId image_id, const ImageDesc& desc);
 

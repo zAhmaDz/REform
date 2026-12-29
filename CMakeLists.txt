@@ -931,6 +931,10 @@ set(COMMON src/common/logging/classes.cpp
            src/deformers/test_gamepads.cpp
            src/deformers/test_gamepads.h
            src/deformers/port_settings.h
+           src/deformers/fidelity_fx.cpp
+           src/deformers/fidelity_fx.h
+           src/deformers/upscaler.cpp
+           src/deformers/upscaler.h
            src/common/multi_level_page_table.h
            ${CMAKE_CURRENT_BINARY_DIR}/src/common/scm_rev.cpp
            src/common/scm_rev.h
@@ -1449,6 +1453,18 @@ target_link_libraries(shadps4 PRIVATE libprotobuf)
 target_link_libraries(shadps4 PRIVATE ZArchive::zarchive)
 target_link_libraries(shadps4 PRIVATE zstd::libzstd)
 target_include_directories(shadps4 PRIVATE "${SHADNET_PROTO_OUT}")
+
+# AMD's FidelityFX library is loaded when it is used.
+target_include_directories(shadps4 SYSTEM PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../deps/fsr/sdk/ffx-api/include")
+
+# NVIDIA's DLSS SDK is not free software and not part of this repository.
+set(DLSS_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../deps/dlss" CACHE PATH "Folder of the DLSS SDK")
+if (WIN32 AND EXISTS "${DLSS_SDK_DIR}/lib/nvsdk_ngx_d.lib")
+    target_compile_definitions(shadps4 PRIVATE DEFORMERS_DLSS)
+    target_include_directories(shadps4 SYSTEM PRIVATE "${DLSS_SDK_DIR}/include")
+    target_link_libraries(shadps4 PRIVATE "${DLSS_SDK_DIR}/lib/nvsdk_ngx_d.lib")
+endif()
 
 if (${CMAKE_SYSTEM_NAME} STREQUAL "FreeBSD")
     target_link_libraries(shadps4 PRIVATE "/usr/lib/libusb.so")

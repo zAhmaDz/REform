@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <fmt/ranges.h>
+#include <fstream>
+#include "common/path_util.h"
+#include "deformers/port_settings.h"
 #include "common/debug.h"
 #include "core/debug_state.h"
 #include "core/emulator_settings.h"
@@ -36,6 +39,8 @@ static Shader::PushData MakeUserData(const AmdGpu::Regs& regs) {
     return push_data;
 }
 
+constexpr u32 MaxTracePasses = 20000;
+
 Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime& runtime_,
                        AmdGpu::Liverpool* liverpool_)
     : instance{instance_}, scheduler{scheduler_}, runtime{runtime_}, page_manager{this},
@@ -50,6 +55,9 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime
         liverpool->BindRasterizer(this);
     }
     memory->SetRasterizer(this);
+    if (Deformers::Settings().UsesUpscaler()) {
+        upscaler = std::make_unique<Deformers::Upscaler>(instance, scheduler, runtime);
+    }
 
     scheduler.SetSubmitCallback([this](Vulkan::SubmitInfo& info) {
         runtime.FlushBarriers();
@@ -58,6 +66,89 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime
 }
 
 Rasterizer::~Rasterizer() = default;
+
+void Rasterizer::TracePass(const Pipeline* pipeline, bool is_compute) {
+    if (!trace_file.is_open()) {
+        return;
+    }
+    const auto describe = [&](const ImageBinding& binding, bool is_storage) {
+        if (!binding.image_id) {
+            return std::string{"none"};
+        }
+        const auto& info = texture_cache.GetImage(binding.image_id).info;
+        return fmt::format("{}{:#x}:{}x{}x{}:{}:s{}:l{}", is_storage ? "W" : "",
+                           info.guest_address, info.size.width, info.size.height, info.size.depth,
+                           vk::to_string(info.pixel_format), info.num_samples,
+                           binding.desc.view_info.range.base.level);
+    };
+    scheduler.CommandBuffer().writeTimestamp2(vk::PipelineStageFlagBits2::eAllCommands,
+                                              *trace_times, trace_count);
+    trace_file << (is_compute ? 'C' : 'D');
+    u32 image_idx = 0;
+    std::string textures;
+    for (const auto* stage : pipeline->GetStages()) {
+        if (!stage) {
+            continue;
+        }
+        trace_file << fmt::format(" {:x}", stage->pgm_hash);
+        for (const auto& image : stage->images) {
+            for (u32 i = 0; i < image.NumBindings(*stage); ++i) {
+                textures += " " + describe(image_bindings[image_idx++], image.is_written);
+            }
+        }
+    }
+    if (is_compute) {
+        const auto& cs = liverpool->GetCsRegs();
+        trace_file << fmt::format(" | dim {}x{}x{}", cs.dim_x, cs.dim_y, cs.dim_z);
+    } else {
+        const auto& vp = liverpool->regs.viewports[0];
+        const auto& depth = liverpool->regs.depth_control;
+        trace_file << fmt::format(" | n {} vp {}x{} z{}{}f{} cb", liverpool->regs.num_indices,
+                                  2 * std::abs(vp.xscale), 2 * std::abs(vp.yscale),
+                                  u32(depth.depth_enable), u32(depth.depth_write_enable),
+                                  u32(depth.depth_func));
+        const auto& key = static_cast<const GraphicsPipeline*>(pipeline)->GetGraphicsKey();
+        for (s32 cb = 0; cb < std::bit_width(key.mrt_mask); ++cb) {
+            trace_file << ' ' << describe(cb_descs[cb], false);
+        }
+        trace_file << " db " << describe(db_desc, false);
+    }
+    trace_file << " | tex" << textures << '\n';
+    if (++trace_count == MaxTracePasses) {
+        FinishTrace();
+    }
+}
+
+void Rasterizer::StartTrace() {
+    trace_file.open(Common::FS::GetUserPath(Common::FS::PathType::LogDir) / "trace.txt");
+    trace_count = 0;
+    if (!trace_times) {
+        trace_times = Check(instance.GetDevice().createQueryPoolUnique({
+            .queryType = vk::QueryType::eTimestamp,
+            .queryCount = MaxTracePasses,
+        }));
+    }
+    scheduler.EndRendering();
+    scheduler.CommandBuffer().resetQueryPool(*trace_times, 0, MaxTracePasses);
+}
+
+/// Adds the time in microseconds at which the GPU reached each pass.
+void Rasterizer::FinishTrace() {
+    scheduler.Finish();
+    std::vector<u64> times(MaxTracePasses);
+    const auto result = instance.GetDevice().getQueryPoolResults(
+        *trace_times, 0, MaxTracePasses, times.size() * sizeof(u64), times.data(), sizeof(u64),
+        vk::QueryResultFlagBits::e64 | vk::QueryResultFlagBits::eWait);
+    if (result == vk::Result::eSuccess) {
+        const double period = instance.TimestampPeriod() / 1000.0;
+        trace_file << "TIMES";
+        for (const u64 time : times) {
+            trace_file << fmt::format(" {:.1f}", (time - times[0]) * period);
+        }
+        trace_file << '\n';
+    }
+    trace_file.close();
+}
 
 bool Rasterizer::FilterDraw() {
     const auto& regs = liverpool->regs;
@@ -206,6 +297,7 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
     if (!BindResources(pipeline)) {
         return;
     }
+    TracePass(pipeline, false);
     const auto state = BeginRendering(pipeline);
 
     BindVertexBuffers(pipeline);
@@ -267,6 +359,7 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
     if (!BindResources(pipeline)) {
         return;
     }
+    TracePass(pipeline, false);
     const auto state = BeginRendering(pipeline);
 
     BindVertexBuffers(pipeline);
@@ -325,6 +418,28 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
     ResetBindings(false);
 }
 
+bool Rasterizer::UpscaleScene(const Shader::Info& temporal_filter) {
+    constexpr u64 TemporalFilterHash = 0xb7e61154;
+    // Among the constants of the shader.
+    constexpr u32 ViewConstants = 4;
+    constexpr u32 HistoryWeight = 65;
+    if (temporal_filter.pgm_hash != TemporalFilterHash) {
+        return false;
+    }
+    const auto image = [this](u32 binding) {
+        return &texture_cache.GetImage(image_bindings[binding].image_id);
+    };
+    const auto& constants = temporal_filter.flattened_ud_buf;
+    return upscaler->Upscale({
+        .color = image(0),
+        .motion = image(1),
+        .output = image(3),
+        .view = image(2)->info.guest_address,
+        .has_history = constants[HistoryWeight] != 0,
+        .view_constants = constants[ViewConstants] | (u64{constants[ViewConstants + 1]} << 32),
+    });
+}
+
 void Rasterizer::DispatchDirect() {
     RENDERER_TRACE;
 
@@ -346,11 +461,17 @@ void Rasterizer::DispatchDirect() {
         return;
     }
 
+    TracePass(pipeline, true);
+
     if (needs_barrier) {
         runtime.FlushBarriers();
     }
 
     scheduler.EndRendering();
+    if (upscaler && UpscaleScene(cs)) {
+        ResetBindings(true);
+        return;
+    }
     pipeline->BindResources(set_writes, push_data);
 
     const auto cmdbuf = scheduler.CommandBuffer();
@@ -381,6 +502,8 @@ void Rasterizer::DispatchIndirect(VAddr address, u32 offset, u32 size) {
     const auto [buffer, base] = buffer_cache.ObtainBuffer(address + offset, size);
     needs_barrier |= runtime.IsBufferAccessed(buffer, base, size);
     bound_buffers.emplace_back(buffer, base, size, vk::AccessFlagBits2::eIndirectCommandRead);
+
+    TracePass(pipeline, true);
 
     if (needs_barrier) {
         runtime.FlushBarriers();
@@ -423,6 +546,17 @@ void Rasterizer::Finish() {
 }
 
 void Rasterizer::OnSubmit() {
+    if (Deformers::Settings().frame_log) {
+        // Creating the file "trace" records how the next frames are drawn.
+        const auto user = Common::FS::GetUserPath(Common::FS::PathType::UserDir);
+        std::error_code error;
+        if (std::filesystem::remove(user / "trace", error)) {
+            StartTrace();
+        }
+        if (trace_file.is_open()) {
+            trace_file << "SUBMIT\n";
+        }
+    }
     buffer_cache.TickFrame();
     texture_cache.ProcessDownloadImages();
     texture_cache.RunGarbageCollector();
@@ -1360,7 +1494,34 @@ void Rasterizer::FillBuffer(VAddr address, u32 num_bytes, u32 value, bool is_gds
     runtime.FillBuffer(buffer, offset, num_bytes, value);
 }
 
+/// The game copies the last image for its temporal filter in parts of 2 MB. Through buffers that
+/// would take the GPU longer than drawing most of the scene.
+bool Rasterizer::CopyImageMemory(VAddr dst, VAddr src, u32 num_bytes) {
+    constexpr u32 MinSize = 1_MB;
+    if (copied_image.size && dst == copied_image.dst && src == copied_image.src) {
+        const u64 size = std::min<u64>(num_bytes, copied_image.size);
+        copied_image = {dst + size, src + size, copied_image.size - size};
+        return true;
+    }
+    copied_image = {};
+    if (num_bytes < MinSize) {
+        return false;
+    }
+    const u64 image_size = texture_cache.CopyEqualImage(dst, src);
+    if (image_size < num_bytes) {
+        return false;
+    }
+    copied_image = {dst + num_bytes, src + num_bytes, image_size - num_bytes};
+    return true;
+}
+
 void Rasterizer::CopyBuffer(VAddr dst, VAddr src, u32 num_bytes, bool dst_gds, bool src_gds) {
+    if (!dst_gds && !src_gds && CopyImageMemory(dst, src, num_bytes)) {
+        return;
+    }
+    if (trace_file.is_open()) {
+        trace_file << fmt::format("COPY {:#x} from {:#x} size {:#x}\n", dst, src, num_bytes);
+    }
     NextUploadEpoch();
     if (!dst_gds && !buffer_cache.IsRegionGpuModified(dst, num_bytes)) {
         if (!src_gds && !buffer_cache.IsRegionGpuModified(src, num_bytes) &&
@@ -1465,7 +1626,7 @@ void Rasterizer::UnmapMemory(VAddr addr, u64 size) {
     }
 }
 
-void Rasterizer::UpdateDynamicState(const GraphicsPipeline* pipeline, const bool is_indexed) const {
+void Rasterizer::UpdateDynamicState(const GraphicsPipeline* pipeline, const bool is_indexed) {
     UpdateViewportScissorState();
     UpdateDepthStencilState();
     UpdatePrimitiveState(is_indexed);
@@ -1476,7 +1637,7 @@ void Rasterizer::UpdateDynamicState(const GraphicsPipeline* pipeline, const bool
     dynamic_state.Commit(instance, scheduler.CommandBuffer());
 }
 
-void Rasterizer::UpdateViewportScissorState() const {
+void Rasterizer::UpdateViewportScissorState() {
     const auto& regs = liverpool->regs;
 
     const AmdGpu::Scissor scsr = regs.GetCombinedScissor();
@@ -1558,6 +1719,18 @@ void Rasterizer::UpdateViewportScissorState() const {
             .offset = {vp_scsr.top_left_x, vp_scsr.top_left_y},
             .extent = {vp_scsr.GetWidth(), vp_scsr.GetHeight()},
         });
+        const auto color_image = cb_descs[0].image_id;
+        if (upscaler && color_image &&
+            upscaler->AdjustEffectViewport(viewports.back(), scissors.back(),
+                                           texture_cache.GetImage(color_image))) {
+            continue;
+        }
+        if (upscaler && db_desc.image_id && regs.depth_control.depth_enable) {
+            upscaler->AdjustViewport(viewports.back(), scissors.back(),
+                                     texture_cache.GetImage(db_desc.image_id),
+                                     regs.depth_control.depth_write_enable,
+                                     regs.depth_control.depth_func == AmdGpu::CompareFunc::Always);
+        }
     }
 
     if (viewports.empty()) {

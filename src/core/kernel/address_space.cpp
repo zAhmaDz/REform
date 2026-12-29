@@ -147,6 +147,9 @@ struct AddressSpace::Impl {
             }
         }
 
+        // The game stays far below this. DLSS needs free addresses in the first terabyte.
+        supported_user_max = std::min<u64>(supported_user_max, 0x2000000000ULL);
+
         // Determine the free address ranges we can access.
         VAddr next_addr = SYSTEM_MANAGED_MIN;
         MEMORY_BASIC_INFORMATION info{};

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Deformers PC port
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cmath>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -25,7 +26,7 @@ namespace Deformers {
 
 namespace {
 
-PortSettings Load() {
+PortSettings Load(bool allow_upscaler = true) {
     PortSettings s{};
     const auto path = Common::FS::GetUserPath(Common::FS::PathType::UserDir) / "deformers.json";
     std::ifstream file{path};
@@ -75,6 +76,9 @@ PortSettings Load() {
     read("keyboard_player", s.keyboard_player);
     read("msaa", s.msaa);
     read("temporal_aa", s.temporal_aa);
+    read("upscaler", s.upscaler);
+    read("unlock_everything", s.unlock_everything);
+    read("upscaler_mode", s.upscaler_mode);
     read("shadow_resolution", s.shadow_resolution);
     read("cascade_resolution", s.cascade_resolution);
     read("shadow_distance", s.shadow_distance);
@@ -99,6 +103,15 @@ PortSettings Load() {
     s.player_name.resize(std::min<size_t>(s.player_name.size(), 16));
     if (s.player_name.empty()) {
         s.player_name = "Player";
+    }
+    if (!allow_upscaler) {
+        s.upscaler = "off";
+    }
+    if (s.UsesUpscaler()) {
+        // It takes the place of the temporal filter and needs an image with one sample.
+        s.msaa = false;
+        s.temporal_aa = true;
+        s.dynamic_resolution = false;
     }
     s.shadow_resolution = std::clamp(s.shadow_resolution, 256u, 2048u) & ~255u;
     s.cascade_resolution = std::clamp(s.cascade_resolution, 256u, 4096u) & ~255u;
@@ -127,6 +140,17 @@ constexpr u32 StreamingBudgetLoad = 0x35cf06; // subtracts the memory only used 
 constexpr u32 DisplayOptions = 0xe33420; // min_fps, dynres, dynsim, max_fps
 constexpr u32 VsyncOption = 0xe33454;
 constexpr u32 QualityOptions = 0xe3345c;
+constexpr u32 SceneScale = 0xe14ed0; // of the adaptive resolution, with its limits
+constexpr u32 SceneScaleMin = 0xe14f50;
+constexpr u32 SceneScaleMax = 0xe14f54;
+constexpr u32 StoreSceneScaleMin = 0x4e35af;
+constexpr u32 StoreSceneScale = 0x4e364c;
+constexpr u32 StoreSceneScaleMax = 0x4e36cc;
+constexpr u32 SceneRect = 0x67d9bb;  // calculates the part of an image to draw to
+constexpr u32 SceneRectEnd = 0x67d9ef;
+constexpr u32 SceneRectSize = 0x67d9c2;
+constexpr u32 SceneRectSizeEnd = 0x67d9db;
+constexpr u32 ShowViewScaleBranch = 0x7c21de;
 // Instructions with the largest allowed shadow resolutions, for the base and Pro consoles.
 constexpr std::array<u32, 6> MaxShadowLoads{0x2011fa, 0x2011ff, 0x2012aa,
                                             0x2012af, 0x37437d, 0x374382};
@@ -183,6 +207,30 @@ void PS4_SYSV_ABI ClearTextureMemory(u8* data, u64 size) {
     }
 }
 
+// The part of the screen images that the game draws the scene to.
+float scene_scale = 1.0f;
+u64 game_image;
+
+/// Returns the scale for a pass of the game. Its adaptive resolution scales every pass until the
+/// interface is drawn, but the upscaler creates the full image before the effects on the camera.
+float PS4_SYSV_ABI RenderScale(const u64* frame) {
+    constexpr u32 SetRenderTargetsCall = 0x68b4d0;
+    constexpr u32 FullScreenPassCall = 0x7e0203;
+    constexpr u32 ShowViewCall = 0x7c205b; // puts the finished view on its part of the screen
+    constexpr u32 CameraEffects = 0x7d0e90;
+    constexpr u32 CameraEffectsEnd = 0x7d7000;
+    const auto caller = [&frame] { return static_cast<u32>(frame[1] - game_image); };
+    if (caller() == SetRenderTargetsCall) {
+        frame = reinterpret_cast<const u64*>(frame[0]);
+    }
+    if (caller() == FullScreenPassCall) {
+        frame = reinterpret_cast<const u64*>(frame[0]);
+    }
+    const bool is_full = caller() == ShowViewCall ||
+                         (caller() >= CameraEffects && caller() < CameraEffectsEnd);
+    return is_full ? 1.0f : scene_scale;
+}
+
 class Patcher {
 public:
     explicit Patcher(u8* image_) : image{image_} {}
@@ -210,9 +258,35 @@ void Append32(std::vector<u8>& code, u32 value) {
 
 } // namespace
 
-const PortSettings& Settings() {
-    static const PortSettings settings = Load();
+float PortSettings::TextureLodBias() const {
+    const float scale = UsesUpscaler() ? SceneScale() : 1.0f;
+    return scale < 1.0f ? std::log2(scale) - 1.0f : 0.0f;
+}
+
+float PortSettings::SceneScale() const {
+    if (upscaler_mode == "native") {
+        return 1.0f;
+    }
+    if (upscaler_mode == "balanced") {
+        return 0.58f;
+    }
+    if (upscaler_mode == "performance") {
+        return 0.5f;
+    }
+    return 2.0f / 3.0f;
+}
+
+static PortSettings& MutableSettings() {
+    static PortSettings settings = Load();
     return settings;
+}
+
+const PortSettings& Settings() {
+    return MutableSettings();
+}
+
+void DisableUpscaler() {
+    MutableSettings() = Load(false);
 }
 
 void ConfigureRuntime() {
@@ -338,17 +412,17 @@ void ApplyToGame(u8* image, u64 image_size) {
         Append32(code, value);
     };
     store(DisplayOptions + 0x0, s.dynamic_resolution ? 60 : 0);
-    store(DisplayOptions + 0x4, s.dynamic_resolution);
+    store(DisplayOptions + 0x4, s.dynamic_resolution || s.UsesUpscaler());
     store(DisplayOptions + 0x8, 0);
     store(DisplayOptions + 0xc, 0);
     store(VsyncOption, 0);
     for (u32 i = 0; i < quality.size(); ++i) {
         store(QualityOptions + i * sizeof(u32), quality[i]);
     }
-    // Jump over the rest, which has room for the address of our function.
+    // Jump over the rest, which has room for the addresses of our functions.
     constexpr u32 DisplayOptionsSize = DisplayOptionsEnd - DisplayOptionsLoad;
     constexpr u32 FunctionSlot = (DisplayOptionsEnd - 8) & ~7u;
-    ASSERT(DisplayOptionsLoad + code.size() + 5 <= FunctionSlot);
+    ASSERT(DisplayOptionsLoad + code.size() + 5 <= FunctionSlot - 8);
     code.push_back(0xe9);
     Append32(code, DisplayOptionsSize - static_cast<u32>(code.size()) - 4);
     code.resize(DisplayOptionsSize, 0x90);
@@ -381,6 +455,51 @@ void ApplyToGame(u8* image, u64 image_size) {
     patch.Write32(StreamingBudgetLoad + 3, 0u - ExtraMemoryMiB() * MiB);
     constexpr std::array<u8, 4> nops{0x90, 0x90, 0x90, 0x90};
     patch.Write(StreamingBudgetLoad + 0x22, nops);
+
+    if (s.unlock_everything) {
+        // Searches for an item in the list of the ones that the player has. Jump to the code for
+        // the items that are found.
+        struct Search {
+            u32 offset;
+            u8 distance;
+        };
+        for (const auto [offset, distance] :
+             {Search{0x3dd940, 0x22}, Search{0x3ddaa0, 0x21}, Search{0x4a68e0, 0x25}}) {
+            ASSERT(patch.Matches(offset, {0x48, 0x39, 0xda})); // cmp rdx, rbx
+            patch.Write(offset, std::array<u8, 2>{0xeb, distance});
+        }
+    }
+
+    if (s.UsesUpscaler()) {
+        scene_scale = s.SceneScale();
+        game_image = reinterpret_cast<u64>(image);
+        for (const u32 offset : {SceneScaleMin, SceneScaleMax, SceneScale}) {
+            patch.Write32(offset, std::bit_cast<u32>(scene_scale));
+        }
+        constexpr u32 ScaleSlot = FunctionSlot - 8;
+        const u64 scale_function = HleFunctionAddress<&RenderScale>();
+        std::memcpy(image + ScaleSlot, &scale_function, sizeof(scale_function));
+        // Keep the instructions that load the size, then get the scale from our function.
+        // push rax; push rcx; mov rdi, rbp; call [rip + disp]; pop rcx; pop rax
+        std::vector<u8> rect(image + SceneRectSize, image + SceneRectSizeEnd);
+        rect.insert(rect.end(), {0x50, 0x51, 0x48, 0x89, 0xef, 0xff, 0x15});
+        Append32(rect, ScaleSlot - (SceneRect + static_cast<u32>(rect.size()) + 4));
+        rect.insert(rect.end(), {0x59, 0x58});
+        ASSERT(rect.size() <= SceneRectEnd - SceneRect);
+        rect.resize(SceneRectEnd - SceneRect, 0x90);
+        patch.Write(SceneRect, rect);
+        // Replays and split screen load other limits. Nop the instructions that store them.
+        for (const u32 store : {StoreSceneScaleMin, StoreSceneScale, StoreSceneScaleMax}) {
+            ASSERT(patch.Matches(store, {0xc5, 0xfa, 0x11}));
+            constexpr std::array<u8, 8> no_store{0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90};
+            patch.Write(store, no_store);
+        }
+        // The function that shows a view has another copy of the calculation. Nop the branch that
+        // loads the scale instead of 1.
+        ASSERT(patch.Matches(ShowViewScaleBranch, {0x75, 0x06}));
+        constexpr std::array<u8, 2> no_branch{0x90, 0x90};
+        patch.Write(ShowViewScaleBranch, no_branch);
+    }
 
     LOG_INFO(Loader, "Port settings applied: {}x{}, fps limit {}", s.render_width,
              s.render_height, s.fps_limit);

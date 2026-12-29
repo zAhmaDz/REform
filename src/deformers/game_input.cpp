@@ -14,6 +14,7 @@
 #include "deformers/game_input.h"
 #include "deformers/port_settings.h"
 #include "deformers/test_gamepads.h"
+#include "video_core/renderdoc.h"
 
 namespace Deformers {
 
@@ -362,6 +363,9 @@ bool ProcessInputEvent(SDL_Window* window, const SDL_Event& event) {
         if (toggle_fullscreen && event.key.down && !event.key.repeat) {
             SDL_SetWindowFullscreen(window,
                                     (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) == 0);
+        }
+        if (key == SDL_SCANCODE_F12 && event.key.down && !event.key.repeat) {
+            VideoCore::RequestScreenshot(VideoCore::ScreenshotRequest::GameOnly);
         }
         UseKeyboard(true);
         // The function keys have other uses.

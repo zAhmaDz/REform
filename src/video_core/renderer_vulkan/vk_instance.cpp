@@ -19,6 +19,7 @@
 #include "common/path_util.h"
 #include "core/debug_state.h"
 #include "deformers/port_settings.h"
+#include "deformers/upscaler.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
 
@@ -343,7 +344,7 @@ bool Instance::CreateDevice() {
         return false;
     }
 
-    boost::container::static_vector<const char*, 32> enabled_extensions;
+    boost::container::static_vector<const char*, 64> enabled_extensions;
     const auto add_extension = [&](std::string_view extension) -> bool {
         const auto result =
             std::find_if(available_extensions.begin(), available_extensions.end(),
@@ -479,6 +480,13 @@ bool Instance::CreateDevice() {
             .pfnUserCallback = AddressCallback,
         };
         address_callback = Check(instance->createDebugUtilsMessengerEXTUnique(ci));
+    }
+    const auto upscaler_extensions =
+        Deformers::Upscaler::DeviceExtensions(*instance, physical_device);
+    for (const auto& extension : upscaler_extensions) {
+        if (!std::ranges::contains(enabled_extensions, std::string_view{extension})) {
+            add_extension(extension);
+        }
     }
     supports_memory_budget = add_extension(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     shader_clock = add_extension(VK_KHR_SHADER_CLOCK_EXTENSION_NAME);

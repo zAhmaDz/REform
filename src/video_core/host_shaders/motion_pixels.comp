@@ -1,0 +1,25 @@
+// SPDX-FileCopyrightText: Copyright 2026 Deformers Port
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#version 450 core
+#extension GL_EXT_samplerless_texture_functions : require
+
+// Converts the motion of the game to pixels, in a format that FSR can read.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(binding = 0) uniform texture2D motion;
+layout(binding = 1, rg16f) uniform writeonly image2D result;
+
+layout(push_constant) uniform Constants {
+    uvec2 scene_size;
+    uvec2 output_size;
+};
+
+void main() {
+    const ivec2 position = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(position, ivec2(scene_size)))) {
+        return;
+    }
+    imageStore(result, position, vec4(texelFetch(motion, position, 0).xy * -1024.0, 0.0, 0.0));
+}

@@ -386,6 +386,11 @@ public:
         return properties.limits.maxSamplerLodBias;
     }
 
+    /// Returns the nanoseconds in a step of a GPU timestamp.
+    float TimestampPeriod() const {
+        return properties.limits.timestampPeriod;
+    }
+
     /// Returns the maximum sampler anisotropy.
     float MaxSamplerAnisotropy() const {
         return properties.limits.maxSamplerAnisotropy;

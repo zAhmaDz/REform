@@ -44,6 +44,10 @@ struct PortSettings {
 
     bool msaa = true;
     bool temporal_aa = true;
+    // Draws the scene smaller and lets the graphics card create the full image: off or dlss.
+    std::string upscaler = "off";
+    // native, quality, balanced or performance
+    std::string upscaler_mode = "quality";
     u32 shadow_resolution = 768;
     u32 cascade_resolution = 1536;
     float shadow_distance = 0.75f;
@@ -55,10 +59,25 @@ struct PortSettings {
     bool motion_blur = true;
     bool bloom = true;
     bool ambient_occlusion = true;
+
+    /// Makes every form, hat, face, emote and tag available without the shop.
+    bool unlock_everything = true;
+
+    bool UsesUpscaler() const {
+        return upscaler == "dlss" || upscaler == "fsr";
+    }
+    /// Size of the scene as part of the rendering resolution, for the upscaler.
+    float SceneScale() const;
+
+    /// Keeps the textures as detailed as in the full image, as NVIDIA recommends for DLSS.
+    float TextureLodBias() const;
 };
 
 /// Settings read from disk on first use.
 const PortSettings& Settings();
+
+/// Turns the upscaler off if the computer does not support it. Has to happen before the game starts.
+void DisableUpscaler();
 
 /// Applies the settings to the runtime. Has to happen before the game is started.
 void ConfigureRuntime();

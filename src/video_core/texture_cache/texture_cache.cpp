@@ -751,6 +751,36 @@ ImageId TextureCache::FindImageFromRange(VAddr address, size_t size, bool ensure
     return {};
 }
 
+u64 TextureCache::CopyEqualImage(VAddr dst, VAddr src) {
+    const auto find_only_image = [this](VAddr address) -> Image* {
+        Image* result = nullptr;
+        u32 num_images = 0;
+        ForEachImageWithAddress(address, [&](ImageId, Image& image) {
+            result = &image;
+            ++num_images;
+        });
+        return num_images == 1 ? result : nullptr;
+    };
+    Image* const src_image = find_only_image(src);
+    Image* const dst_image = find_only_image(dst);
+    if (!src_image || !dst_image || src_image == dst_image || !src_image->HasGpuValidData()) {
+        return 0;
+    }
+    const auto& a = src_image->info;
+    const auto& b = dst_image->info;
+    if (a.props.is_depth || b.props.is_depth || a.pixel_format != b.pixel_format ||
+        a.type != AmdGpu::ImageType::Color2D || a.type != b.type || a.size != b.size ||
+        a.resources != b.resources || a.num_samples != 1 || b.num_samples != 1 ||
+        a.pitch != b.pitch || a.tile_mode != b.tile_mode || a.bank_swizzle != b.bank_swizzle ||
+        a.guest_size != b.guest_size) {
+        return 0;
+    }
+    TouchImage(*src_image);
+    TouchImage(*dst_image);
+    runtime.CopyImage(src_image, dst_image);
+    return a.guest_size;
+}
+
 ImageView& TextureCache::FindTexture(ImageId image_id, const ImageDesc& desc) {
     Image& image = slot_images[image_id];
     if (desc.type == BindingType::Storage) {
