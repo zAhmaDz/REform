@@ -278,6 +278,64 @@ IR::Inst* FindSharpSource(IR::Inst* handle) {
     return handle;
 }
 
+// Shaders may only load a sharp when some condition holds and leave it undefined otherwise, which
+// merges the loaded and undefined dwords with phis. Reading an undefined sharp is invalid, so when
+// exactly one predecessor provides every dword that is the sharp the shader accesses.
+void ResolveConditionalSharp(SharpReference& sharp) {
+    const IR::Inst* merge = nullptr;
+    for (size_t i = 0; i < sharp.num_dwords; i++) {
+        const IR::Inst* inst = sharp.dwords[i].TryInst();
+        if (!inst || inst->GetOpcode() != IR::Opcode::Phi) {
+            continue;
+        }
+        if (merge && merge->GetParent() != inst->GetParent()) {
+            return;
+        }
+        merge = inst;
+    }
+    if (!merge) {
+        return;
+    }
+
+    const auto incoming_dword = [&](size_t index, const IR::Block* pred) -> IR::Value {
+        const IR::Value dword = sharp.dwords[index];
+        const IR::Inst* inst = dword.TryInst();
+        if (!inst || inst->GetOpcode() != IR::Opcode::Phi) {
+            return dword;
+        }
+        for (size_t arg = 0; arg < inst->NumArgs(); arg++) {
+            if (inst->PhiBlock(arg) == pred) {
+                return inst->Arg(arg);
+            }
+        }
+        return {};
+    };
+
+    const IR::Block* defined_pred = nullptr;
+    for (size_t arg = 0; arg < merge->NumArgs(); arg++) {
+        const IR::Block* pred = merge->PhiBlock(arg);
+        bool is_defined = true;
+        for (size_t i = 0; i < sharp.num_dwords && is_defined; i++) {
+            const IR::Value dword = incoming_dword(i, pred);
+            const IR::Inst* inst = dword.IsEmpty() ? nullptr : dword.TryInst();
+            is_defined = !dword.IsEmpty() && (!inst || IsSharpSource(inst));
+        }
+        if (!is_defined) {
+            continue;
+        }
+        if (defined_pred) {
+            return;
+        }
+        defined_pred = pred;
+    }
+    if (!defined_pred) {
+        return;
+    }
+    for (size_t i = 0; i < sharp.num_dwords; i++) {
+        sharp.dwords[i] = incoming_dword(i, defined_pred);
+    }
+}
+
 void MarkReadConstBufferSharpSources(const SharpReference& sharp) {
     // In cases of bindless sharp fetches mark all producer instructions
     // so the extended userdata flattening pass will include them.
@@ -309,6 +367,8 @@ void DiscoverBufferSharp(IR::Block& block, IR::Inst& inst, ResourceDiscoveryList
             vsharp.dwords[i] = inst->Arg(0);
         }
     }
+
+    ResolveConditionalSharp(vsharp);
 
     // Attempt to "see through" various V# access patterns and have binding reproduce them
     if (auto [dword0, found] = CheckInlineCbufPattern(vsharp.dwords[0]); found) {
@@ -348,6 +408,8 @@ void DiscoverImageSharp(IR::Block& block, IR::Inst& inst, ResourceDiscoveryList&
         }
     }
 
+    ResolveConditionalSharp(tsharp);
+
     if (auto [tsharp_dw3, tsharp_dw4, found] =
             CheckCubeTo2DArrayPattern(tsharp.dwords[3], tsharp.dwords[4]);
         found) {
@@ -374,6 +436,8 @@ void DiscoverImageSharp(IR::Block& block, IR::Inst& inst, ResourceDiscoveryList&
     for (size_t i = 0; i < sampler->NumArgs(); ++i) {
         ssharp.dwords[ssharp.num_dwords++] = sampler->Arg(i);
     }
+    ResolveConditionalSharp(ssharp);
+
     if (auto [ssharp_dw0, tsharp_dw3, found] = CheckDisableAnisoLod0Pattern(ssharp.dwords[0]);
         found) {
         ssharp.post_op = SharpFetchPostOp::DisableAnisoIfSingleLod;

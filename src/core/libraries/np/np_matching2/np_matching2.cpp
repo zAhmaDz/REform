@@ -235,10 +235,10 @@ int PS4_SYSV_ABI sceNpMatching2ContextStart(OrbisNpMatching2ContextId ctxId, u64
         return ORBIS_NP_MATCHING2_ERROR_NOT_INITIALIZED;
     }
     if (!EmulatorSettings.IsConnectedToNetwork() || !EmulatorSettings.IsShadNetEnabled()) {
-        // error confirmed with a real console disconnected from the internet
-        constexpr int ORBIS_NET_ERROR_RESOLVER_ETIMEDOUT = 0x804101e2;
-        LOG_ERROR(Lib_NpMatching2, "not connected to network");
-        return ORBIS_NET_ERROR_RESOLVER_ETIMEDOUT;
+        // A console returns ORBIS_NET_ERROR_RESOLVER_ETIMEDOUT here, but Deformers aborts its startup
+        // on any failure. Its servers are gone, so the port starts an idle context instead.
+        LOG_INFO(Lib_NpMatching2, "offline, matchmaking context stays idle");
+        return ORBIS_OK;
     }
 
     const s32 rc = NpHandler::GetInstance().GetMatching2ContextManager().Start(ctxId);
