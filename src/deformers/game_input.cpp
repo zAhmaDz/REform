@@ -6,8 +6,11 @@
 #include <atomic>
 #include <cstring>
 #include <mutex>
+#include <utility>
 #include <SDL3/SDL.h>
+#include <Windows.h>
 
+#include "common/logging/log.h"
 #include "deformers/game_input.h"
 #include "deformers/port_settings.h"
 #include "deformers/test_gamepads.h"
@@ -26,6 +29,10 @@ constexpr u32 GameClient = 0xe333c0;   // pointer to the object with the setting
 constexpr u32 ClientConfig = 0x60;    // offset of client_config.json in it
 constexpr u32 CursorEnabled = 0xe48530; // the game shows its cursor if one of these isn't 0
 constexpr u32 CursorOverride = 0xe48534;
+constexpr u32 MatchRuns = 0xe48520; // the cursor is hidden unless a menu is open
+constexpr u32 MenuOpen = 0xe48440;
+constexpr u32 Cursor = 0xe48510;   // pointer to the cursor of the menus
+constexpr u32 OnCursorEvent = 0x642450;
 
 // Calls in the functions that show and change the key bindings. They pass a null pointer in place
 // of the settings.
@@ -87,24 +94,66 @@ static void UpdateMouseLook() {
     const auto flag = [](u32 offset) {
         return *reinterpret_cast<const volatile u32*>(game_image + offset) != 0;
     };
-    const bool look = !flag(CursorEnabled) && !flag(CursorOverride);
+    const bool look = flag(MatchRuns) && !flag(MenuOpen) && !flag(CursorEnabled) &&
+                      !flag(CursorOverride);
     if (game_window == nullptr || mouse_look.exchange(look) == look) {
         return;
     }
+    LOG_INFO(Input, "Mouse {}", look ? "turns the camera" : "moves the cursor");
     SDL_RunOnMainThread(
         [](void*) { SDL_SetWindowRelativeMouseMode(game_window, mouse_look.load()); }, nullptr,
         false);
 }
 
+/// The messages of a window would tell the menus about the cursor, but the console has none.
+static void MoveMenuCursor(const GameMouse& now) {
+    struct Event {
+        u32 type;
+        float value;
+        u64 device;
+        u64 control;
+        void* cursor;
+    };
+    void* cursor;
+    std::memcpy(&cursor, game_image + Cursor, sizeof(cursor));
+    static GameMouse last{};
+    if (cursor == nullptr || mouse_look) {
+        last.buttons = now.buttons;
+        return;
+    }
+    const auto send = [cursor](u64 control, float value) {
+        Event event{1, value, 0, control, cursor};
+        reinterpret_cast<void(PS4_SYSV_ABI*)(Event*)>(game_image + OnCursorEvent)(&event);
+    };
+    constexpr u64 AbsoluteX = 4;
+    constexpr u64 AbsoluteY = 5;
+    constexpr u64 LeftButton = 6;
+    const GameMouse before = std::exchange(last, now);
+    if (now.absolute_x != before.absolute_x || now.absolute_y != before.absolute_y) {
+        send(AbsoluteX, now.absolute_x);
+        send(AbsoluteY, now.absolute_y);
+    }
+    for (u32 i = 0; i < now.buttons.size(); ++i) {
+        if (now.buttons[i] != before.buttons[i]) {
+            send(LeftButton + i, now.buttons[i]);
+        }
+    }
+}
+
 static s32 PS4_SYSV_ABI OnReadMouse(u8* device) {
     UpdateMouseLook();
-    std::scoped_lock lock{mouse_mutex};
-    for (u32 i = 0; i < mouse.buttons.size(); ++i) {
-        mouse.buttons[i] = held[i] || pressed[i] ? 1.0f : 0.0f;
-        pressed[i] = false;
+    GameMouse now;
+    {
+        std::scoped_lock lock{mouse_mutex};
+        for (u32 i = 0; i < mouse.buttons.size(); ++i) {
+            mouse.buttons[i] = held[i] || pressed[i] ? 1.0f : 0.0f;
+            pressed[i] = false;
+        }
+        now = mouse;
+        mouse.x = mouse.y = mouse.wheel = mouse.wheel_x = 0.0f;
     }
-    std::memcpy(device + 0x30, &mouse, sizeof(mouse));
-    mouse.x = mouse.y = mouse.wheel = mouse.wheel_x = 0.0f;
+    std::memcpy(device + 0x30, &now, sizeof(now));
+    MoveMenuCursor(now);
     return 0;
 }
 
@@ -194,6 +243,52 @@ static void UseKeyboard(bool keyboard) {
     }
 }
 
+constexpr SDL_MouseID TestMouseId = 0x7e57;
+
+/// Turns private messages of a test script into mouse events.
+static bool SDLCALL OnWindowMessage(void* window, MSG* msg) {
+    if (msg->message <= WM_APP || msg->message > WM_APP + 4) {
+        return true;
+    }
+    static float x, y;
+    SDL_Event event{};
+    if (msg->message == WM_APP + 1) {
+        x = static_cast<float>(LOWORD(msg->lParam));
+        y = static_cast<float>(HIWORD(msg->lParam));
+        event.type = SDL_EVENT_MOUSE_MOTION;
+        event.motion.which = TestMouseId;
+        event.motion.x = x;
+        event.motion.y = y;
+    } else if (msg->message == WM_APP + 4) {
+        event.type = SDL_EVENT_MOUSE_WHEEL;
+        event.wheel.which = TestMouseId;
+        event.wheel.y = static_cast<float>(static_cast<s32>(msg->wParam));
+    } else {
+        const bool down = msg->message == WM_APP + 2;
+        event.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+        event.button.which = TestMouseId;
+        event.button.button = static_cast<Uint8>(msg->wParam);
+        event.button.down = down;
+    }
+    ProcessInputEvent(static_cast<SDL_Window*>(window), event);
+    return false;
+}
+
+/// Moves the mouse of the game without touching the one of the system.
+static bool TestMouse(const SDL_Event& event) {
+    if (!Settings().test_mouse || event.type != SDL_EVENT_KEY_DOWN ||
+        event.key.scancode < SDL_SCANCODE_F8 || event.key.scancode > SDL_SCANCODE_F11) {
+        return false;
+    }
+    static constexpr std::array<std::pair<float, float>, 4> Directions{
+        {{1.0f, 0.0f}, {-1.0f, 0.0f}, {0.0f, -1.0f}, {0.0f, 1.0f}}};
+    const auto [x, y] = Directions[event.key.scancode - SDL_SCANCODE_F8];
+    std::scoped_lock lock{mouse_mutex};
+    mouse.x += x * 300.0f;
+    mouse.y += y * 300.0f;
+    return true;
+}
+
 bool ProcessInputEvent(SDL_Window* window, const SDL_Event& event) {
     if (ControlTestGamepads(event)) {
         return true;
@@ -201,7 +296,19 @@ bool ProcessInputEvent(SDL_Window* window, const SDL_Event& event) {
     if (game_image == nullptr || Settings().keyboard_as_gamepad) {
         return false;
     }
-    game_window = window;
+    if (TestMouse(event)) {
+        return true;
+    }
+    if (game_window.exchange(window) == nullptr && Settings().test_mouse) {
+        SDL_SetWindowsMessageHook(OnWindowMessage, window);
+    }
+    if (Settings().test_mouse && event.type >= SDL_EVENT_MOUSE_MOTION &&
+        event.type <= SDL_EVENT_MOUSE_WHEEL) {
+        // Only the messages of the test count, not the mouse of whoever uses the computer.
+        if (event.motion.which != TestMouseId) {
+            return true;
+        }
+    }
     switch (event.type) {
     case SDL_EVENT_WINDOW_FOCUS_LOST: {
         std::scoped_lock lock{mouse_mutex};

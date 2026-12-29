@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <chrono>
+#include <thread>
+#include <SDL3/SDL_events.h>
+
 #include "common/arch.h"
 #include "common/assert.h"
 #include "core/libraries/kernel/kernel.h"
@@ -641,6 +645,15 @@ s32 PS4_SYSV_ABI sceKernelDebugRaiseException(u32 error, s64 unk) {
 s32 PS4_SYSV_ABI sceKernelDebugRaiseExceptionOnReleaseMode(u32 error, s64 unk) {
     if (unk != 0) {
         return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+    if (error == 0xa0020001) {
+        // The last thing the game does after Quit was chosen in its menu.
+        SDL_Event event{};
+        event.type = SDL_EVENT_QUIT;
+        SDL_PushEvent(&event);
+        while (true) {
+            std::this_thread::sleep_for(std::chrono::seconds{1});
+        }
     }
     UNREACHABLE_MSG("error {:#x}", error);
     return ORBIS_OK;

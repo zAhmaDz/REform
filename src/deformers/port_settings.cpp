@@ -69,6 +69,7 @@ PortSettings Load() {
     read("frame_log", s.frame_log);
     read("gpu_checkpoints", s.gpu_checkpoints);
     read("test_gamepads", s.test_gamepads);
+    read("test_mouse", s.test_mouse);
     read("keyboard_player", s.keyboard_player);
     read("msaa", s.msaa);
     read("temporal_aa", s.temporal_aa);
@@ -209,6 +210,7 @@ void ConfigureRuntime() {
     config.SetVblankFrequency(240);
     config.SetShowFpsCounter(s.show_fps);
     config.SetVolumeSlider(s.volume);
+    config.SetCursorState(HideCursorState::Always); // the menus draw their own
 
     // Keeps compiled shaders, which avoids hitches the next time.
     config.SetPipelineCacheEnabled(true);

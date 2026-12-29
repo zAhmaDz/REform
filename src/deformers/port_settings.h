@@ -39,6 +39,8 @@ struct PortSettings {
     bool gpu_checkpoints = false;
     // Number of gamepads to simulate, to test split screen.
     u32 test_gamepads = 0;
+    // F8 to F11 move the mouse right, left, up and down, to test the camera.
+    bool test_mouse = false;
 
     bool msaa = true;
     bool temporal_aa = true;
