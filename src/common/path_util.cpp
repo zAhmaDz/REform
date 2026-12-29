@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <array>
 #include <fstream>
 #include <unordered_map>
 #include "common/logging/log.h"
@@ -85,9 +86,23 @@ static std::optional<std::filesystem::path> GetBundleParentDirectory() {
 }
 #endif
 
+fs::path GetExecutableDirectory() {
+#ifdef _WIN32
+    std::array<wchar_t, 32768> path{};
+    GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+    return fs::path{path.data()}.parent_path();
+#else
+    return fs::current_path();
+#endif
+}
+
 static auto UserPaths = [] {
     // Try the portable user directory first.
-    auto user_dir = std::filesystem::current_path() / PORTABLE_DIR;
+    auto user_dir = GetExecutableDirectory() / PORTABLE_DIR;
+#ifdef _WIN32
+    // Everything the port saves stays in its own folder.
+    std::filesystem::create_directories(user_dir);
+#endif
     if (!std::filesystem::exists(user_dir)) {
         // If it doesn't exist, use the standard path for the platform instead.
         // NOTE: On Windows we currently just create the portable directory instead.

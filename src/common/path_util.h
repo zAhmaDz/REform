@@ -91,6 +91,9 @@ constexpr auto LOG_FILE = "shad_log.txt";
  */
 [[nodiscard]] const std::filesystem::path& GetUserPath(PathType user_path);
 
+/// Folder of the running program.
+[[nodiscard]] std::filesystem::path GetExecutableDirectory();
+
 /**
  * Gets the filesystem path associated with the PathType enum as a UTF-8 encoded std::string.
  *

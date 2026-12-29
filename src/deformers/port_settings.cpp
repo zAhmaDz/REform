@@ -1,0 +1,320 @@
+// SPDX-FileCopyrightText: Copyright 2026 Deformers PC port
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cstring>
+#include <fstream>
+#include <numeric>
+#include <span>
+#include <vector>
+#include <nlohmann/json.hpp>
+
+#include "common/assert.h"
+#include "common/logging/log.h"
+#include "common/path_util.h"
+#include "core/emulator_settings.h"
+#include "core/user_settings.h"
+#include "deformers/port_settings.h"
+
+namespace Deformers {
+
+namespace {
+
+PortSettings Load() {
+    PortSettings s{};
+    const auto path = Common::FS::GetUserPath(Common::FS::PathType::UserDir) / "deformers.json";
+    std::ifstream file{path};
+    if (!file) {
+        return s;
+    }
+    const auto json = nlohmann::json::parse(file, nullptr, false, true);
+    if (!json.is_object()) {
+        LOG_ERROR(Config, "deformers.json is damaged, using the default settings");
+        return s;
+    }
+    const auto read = [&json]<typename T>(const char* name, T& value) {
+        const auto it = json.find(name);
+        if (it == json.end()) {
+            return;
+        }
+        if constexpr (std::is_same_v<T, std::string>) {
+            if (it->is_string()) {
+                value = it->template get<std::string>();
+            }
+        } else if constexpr (std::is_same_v<T, bool>) {
+            if (it->is_boolean()) {
+                value = it->template get<bool>();
+            }
+        } else if (it->is_number()) {
+            value = static_cast<T>(std::max(it->template get<double>(), 0.0));
+        }
+    };
+    read("render_width", s.render_width);
+    read("render_height", s.render_height);
+    read("fps_limit", s.fps_limit);
+    read("dynamic_resolution", s.dynamic_resolution);
+    read("window_mode", s.window_mode);
+    read("window_width", s.window_width);
+    read("window_height", s.window_height);
+    read("vsync", s.vsync);
+    read("show_fps", s.show_fps);
+    read("volume", s.volume);
+    read("player_name", s.player_name);
+    read("detailed_log", s.detailed_log);
+    read("msaa", s.msaa);
+    read("temporal_aa", s.temporal_aa);
+    read("shadow_resolution", s.shadow_resolution);
+    read("cascade_resolution", s.cascade_resolution);
+    read("shadow_distance", s.shadow_distance);
+    read("shadow_aa", s.shadow_aa);
+    read("shadow_filter", s.shadow_filter);
+    read("volumetrics", s.volumetrics);
+    read("depth_of_field", s.depth_of_field);
+    read("lens_flares", s.lens_flares);
+    read("motion_blur", s.motion_blur);
+    read("bloom", s.bloom);
+    read("ambient_occlusion", s.ambient_occlusion);
+
+    s.render_width = std::clamp(s.render_width, 1280u, 3840u) & ~7u;
+    s.render_height = std::clamp(s.render_height, 720u, 2160u) & ~7u;
+    s.window_width = std::clamp(s.window_width, 640u, 7680u);
+    s.window_height = std::clamp(s.window_height, 360u, 4320u);
+    s.volume = std::min(s.volume, 100u);
+    if (s.fps_limit != 0) {
+        s.fps_limit = std::clamp(s.fps_limit, 30u, 500u);
+    }
+    // The name service of the console allows 16 characters.
+    s.player_name.resize(std::min<size_t>(s.player_name.size(), 16));
+    if (s.player_name.empty()) {
+        s.player_name = "Player";
+    }
+    s.shadow_resolution = std::clamp(s.shadow_resolution, 256u, 2048u) & ~255u;
+    s.cascade_resolution = std::clamp(s.cascade_resolution, 256u, 4096u) & ~255u;
+    s.shadow_distance = std::min(s.shadow_distance, 1.0f);
+    s.shadow_filter = std::min(s.shadow_filter, 1.0f);
+    s.shadow_aa = std::min(s.shadow_aa, 2u);
+    s.depth_of_field = std::min(s.depth_of_field, 3u);
+    return s;
+}
+
+// Offsets into the game's executable, version 1.05.
+constexpr u32 ResolutionLoad = 0x201393;      // copies the output size to a global
+constexpr u32 OutputResolution = 0xe4d4a0;
+constexpr u32 InitialMsaaLoad = 0x201364;     // the screen is created again if it changes
+constexpr u32 WindowSizeLoad = 0x203a8c;      // size of the window the game compares with
+constexpr u32 ViewResolutionLoad = 0x63c145;  // movabs rdi, {1920, 1080}
+constexpr u32 DisplayOptionsLoad = 0x486393;  // reads the display options of the user profile
+constexpr u32 DisplayOptionsEnd = 0x48648f;
+constexpr u32 QualityPresetPro = 0x869e74;
+constexpr u32 QualityPresetBase = 0x869ea8;
+constexpr u32 RenderPoolSizes = 0x82c660;     // sizes of four pools of render targets
+constexpr u32 LastRenderPoolSize = 0x6870a1;  // immediate with the size of the fifth
+constexpr u32 StreamingBudgetLoad = 0x35cf06; // subtracts the memory only used on the Pro
+constexpr u32 DisplayOptions = 0xe33420; // min_fps, dynres, dynsim, max_fps
+constexpr u32 VsyncOption = 0xe33454;
+constexpr u32 QualityOptions = 0xe3345c;
+// Instructions with the largest allowed shadow resolutions, for the base and Pro consoles.
+constexpr std::array<u32, 6> MaxShadowLoads{0x2011fa, 0x2011ff, 0x2012aa,
+                                            0x2012af, 0x37437d, 0x374382};
+constexpr std::array<u32, 6> MaxCascadeLoads{0x201204, 0x20120c, 0x2012b4,
+                                             0x201338, 0x374387, 0x37438c};
+
+// Instructions with the size of the memory for rendering, for the Pro and base consoles.
+constexpr std::array<u32, 6> GpuMemoryLoads{0x35cb60, 0x35cb65, 0x35cbd0,
+                                            0x35cbd5, 0x35d7df, 0x35d7e4};
+
+constexpr u32 MiB = 1024 * 1024;
+constexpr u32 BaseGpuMemoryMiB = 638;
+// What the game uses on the Pro, which has all quality options enabled at 1920x1080.
+constexpr std::array<u32, 5> ProPoolSizesMiB{230, 56, 39, 60, 71};
+
+/// Sizes in MiB of the render target pools, large enough for the chosen settings.
+std::array<u32, 5> PoolSizesMiB() {
+    const PortSettings& s = Settings();
+    const double resolution = s.render_width * double(s.render_height) / (1920.0 * 1080.0);
+    const double shadows = std::max(s.shadow_resolution / 768.0, s.cascade_resolution / 1536.0);
+    const double scale = std::max({resolution, shadows * shadows, 1.0});
+    std::array<u32, 5> sizes{};
+    std::ranges::transform(ProPoolSizesMiB, sizes.begin(), [scale](u32 size) {
+        return static_cast<u32>(size * scale * 1.05) + 1;
+    });
+    return sizes;
+}
+
+class Patcher {
+public:
+    explicit Patcher(u8* image_) : image{image_} {}
+
+    bool Matches(u32 offset, std::initializer_list<u8> expected) const {
+        return std::equal(expected.begin(), expected.end(), image + offset);
+    }
+
+    void Write(u32 offset, std::span<const u8> bytes) {
+        std::memcpy(image + offset, bytes.data(), bytes.size());
+    }
+
+    void Write32(u32 offset, u32 value) {
+        std::memcpy(image + offset, &value, sizeof(value));
+    }
+
+private:
+    u8* image;
+};
+
+void Append32(std::vector<u8>& code, u32 value) {
+    const auto bytes = std::bit_cast<std::array<u8, 4>>(value);
+    code.insert(code.end(), bytes.begin(), bytes.end());
+}
+
+} // namespace
+
+const PortSettings& Settings() {
+    static const PortSettings settings = Load();
+    return settings;
+}
+
+void ConfigureRuntime() {
+    const PortSettings& s = Settings();
+    auto& config = EmulatorSettings;
+    config.SetExtraDmemInMBytes(ExtraMemoryMiB());
+    // The game's code relies on memory that Windows would overwrite otherwise.
+    config.SetRedZonePatchingEnabled(true);
+
+    // The menus expect a network connection. Nothing is sent to other services.
+    config.SetConnectedToNetwork(true);
+    config.SetShadNetEnabled(false);
+    config.SetUPnPEnabled(false);
+    config.SetDeviceDiscoveryEnabled(false);
+    config.SetDiscordRPCEnabled(false);
+    config.SetNotificationPopupDisabled(true);
+    config.SetShowSplash(false);
+
+    config.SetFullScreen(s.window_mode != "windowed");
+    config.SetFullScreenMode(s.window_mode == "fullscreen" ? "Fullscreen" : "Windowed");
+    config.SetWindowWidth(s.window_width);
+    config.SetWindowHeight(s.window_height);
+    config.SetInternalScreenWidth(s.render_width);
+    config.SetInternalScreenHeight(s.render_height);
+    config.SetPresentMode(s.vsync ? "Fifo" : "Mailbox");
+    // A frame is shown on every other tick of the emulated display.
+    config.SetVblankFrequency(s.fps_limit == 0 ? 1000 : s.fps_limit * 2);
+    config.SetShowFpsCounter(s.show_fps);
+    config.SetVolumeSlider(s.volume);
+
+    config.SetDumpShaders(false);
+    config.SetLogFilter(s.detailed_log ? "" : "*:Error");
+    config.SetLogSync(s.detailed_log);
+    UserSettings.GetUserManager().RenameUser(1000, s.player_name);
+}
+
+u32 ExtraMemoryMiB() {
+    constexpr u32 BasePoolsMiB = 300;
+    const auto pools = PoolSizesMiB();
+    const u32 total = std::accumulate(pools.begin(), pools.end(), 0u);
+    // Targets outside of the pools, such as the screen buffers, grow as well.
+    const u32 extra = total - BasePoolsMiB + total / 4;
+    return std::min((extra + 1) & ~1u, 2046u);
+}
+
+void ApplyToGame(u8* image, u64 image_size) {
+    Patcher patch{image};
+    if (image_size < VsyncOption || !patch.Matches(ViewResolutionLoad, {0x48, 0xbf, 0x80, 0x07}) ||
+        !patch.Matches(ResolutionLoad, {0xc4, 0xc1, 0x78, 0x10}) ||
+        !patch.Matches(InitialMsaaLoad, {0x41, 0x8b, 0x84, 0x24}) ||
+        !patch.Matches(WindowSizeLoad, {0x41, 0x8b, 0x84, 0x24}) ||
+        !patch.Matches(DisplayOptionsLoad, {0x48, 0x8d, 0x35})) {
+        LOG_ERROR(Loader, "This is not version 1.05 of the game, port settings are not applied");
+        return;
+    }
+    const PortSettings& s = Settings();
+
+    // movabs rax, {width, height}; mov [rip + disp], rax; nop
+    std::vector<u8> code{0x48, 0xb8};
+    Append32(code, s.render_width);
+    Append32(code, s.render_height);
+    code.insert(code.end(), {0x48, 0x89, 0x05});
+    Append32(code, OutputResolution - (ResolutionLoad + 17));
+    code.push_back(0x90);
+    patch.Write(ResolutionLoad, code);
+
+    std::vector<u8> msaa{0xb8}; // mov eax, msaa; nop
+    Append32(msaa, s.msaa);
+    msaa.resize(8, 0x90);
+    patch.Write(InitialMsaaLoad, msaa);
+
+    // mov eax, width; nop; mov ecx, height; nop
+    std::vector<u8> window{0xb8};
+    Append32(window, s.render_width);
+    window.insert(window.end(), {0x90, 0x90, 0x90, 0xb9});
+    Append32(window, s.render_height);
+    window.insert(window.end(), {0x90, 0x90, 0x90});
+    patch.Write(WindowSizeLoad, window);
+    patch.Write32(ViewResolutionLoad + 2, s.render_width);
+    patch.Write32(ViewResolutionLoad + 6, s.render_height);
+
+    const std::array<u32, 13> quality{
+        s.msaa,
+        s.temporal_aa,
+        s.shadow_resolution,
+        s.cascade_resolution,
+        std::bit_cast<u32>(s.shadow_distance),
+        s.shadow_aa,
+        std::bit_cast<u32>(s.shadow_filter),
+        s.volumetrics,
+        s.depth_of_field,
+        s.lens_flares,
+        s.motion_blur,
+        s.bloom,
+        s.ambient_occlusion,
+    };
+    const std::span quality_bytes{reinterpret_cast<const u8*>(quality.data()), sizeof(quality)};
+    patch.Write(QualityPresetPro, quality_bytes);
+    patch.Write(QualityPresetBase, quality_bytes);
+
+    // Replace reading the options of the user profile by storing ours.
+    code.clear();
+    const auto store = [&](u32 address, u32 value) {
+        const u32 next = DisplayOptionsLoad + static_cast<u32>(code.size()) + 10;
+        code.insert(code.end(), {0xc7, 0x05}); // mov dword ptr [rip + disp], imm
+        Append32(code, address - next);
+        Append32(code, value);
+    };
+    store(DisplayOptions + 0x0, s.dynamic_resolution ? 60 : 0);
+    store(DisplayOptions + 0x4, s.dynamic_resolution);
+    store(DisplayOptions + 0x8, 0);
+    store(DisplayOptions + 0xc, 0);
+    store(VsyncOption, 0);
+    for (u32 i = 0; i < quality.size(); ++i) {
+        store(QualityOptions + i * sizeof(u32), quality[i]);
+    }
+    ASSERT(code.size() <= DisplayOptionsEnd - DisplayOptionsLoad);
+    code.resize(DisplayOptionsEnd - DisplayOptionsLoad, 0x90);
+    patch.Write(DisplayOptionsLoad, code);
+
+    for (const u32 offset : MaxShadowLoads) {
+        patch.Write32(offset + 1, s.shadow_resolution);
+    }
+    for (const u32 offset : MaxCascadeLoads) {
+        patch.Write32(offset + 1, s.cascade_resolution);
+    }
+
+    const auto pools = PoolSizesMiB();
+    for (u32 i = 0; i < 4; ++i) {
+        patch.Write32(RenderPoolSizes + i * sizeof(u64), pools[i] * MiB);
+    }
+    patch.Write32(LastRenderPoolSize, pools[4] * MiB);
+    for (const u32 offset : GpuMemoryLoads) {
+        patch.Write32(offset + 1, (BaseGpuMemoryMiB + ExtraMemoryMiB()) * MiB);
+    }
+    // Keep the extra memory out of the budget for streaming: mov rax, -extra; nop the cmovne
+    patch.Write32(StreamingBudgetLoad + 3, 0u - ExtraMemoryMiB() * MiB);
+    constexpr std::array<u8, 4> nops{0x90, 0x90, 0x90, 0x90};
+    patch.Write(StreamingBudgetLoad + 0x22, nops);
+
+    LOG_INFO(Loader, "Port settings applied: {}x{}, fps limit {}", s.render_width,
+             s.render_height, s.fps_limit);
+}
+
+} // namespace Deformers

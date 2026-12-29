@@ -923,6 +923,8 @@ set(COMMON src/common/logging/classes.cpp
            src/common/number_utils.cpp
            src/common/memory_patcher.h
            src/common/memory_patcher.cpp
+           src/deformers/port_settings.cpp
+           src/deformers/port_settings.h
            src/common/multi_level_page_table.h
            ${CMAKE_CURRENT_BINARY_DIR}/src/common/scm_rev.cpp
            src/common/scm_rev.h
@@ -1550,6 +1552,8 @@ if (WIN32)
     if (MSVC)
         # The resources provide a manifest, so exclude what the linker provides
         target_link_options(shadps4 PRIVATE /MANIFEST:NO)
+        # A game window only, without a console
+        target_link_options(shadps4 PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
     endif()
 endif()
 

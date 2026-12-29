@@ -1,0 +1,58 @@
+// SPDX-FileCopyrightText: Copyright 2026 Deformers PC port
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#pragma once
+
+#include <string>
+#include "common/types.h"
+
+namespace Deformers {
+
+/// Options of the PC port, written by the launcher to user/deformers.json.
+struct PortSettings {
+    // Rendering resolution of the game, independent of the window size.
+    u32 render_width = 1920;
+    u32 render_height = 1080;
+    // Highest frame rate. 0 means unlimited.
+    u32 fps_limit = 0;
+    // Lets the game lower its resolution when it cannot reach 60 fps, as on the console.
+    bool dynamic_resolution = false;
+    // "borderless", "fullscreen" or "windowed"
+    std::string window_mode = "borderless";
+    u32 window_width = 1600;
+    u32 window_height = 900;
+    bool vsync = false;
+    bool show_fps = false;
+    u32 volume = 100;
+    std::string player_name = "Player";
+    // Writes a detailed log file, for troubleshooting.
+    bool detailed_log = false;
+
+    bool msaa = true;
+    bool temporal_aa = true;
+    u32 shadow_resolution = 768;
+    u32 cascade_resolution = 1536;
+    float shadow_distance = 0.75f;
+    u32 shadow_aa = 2;
+    float shadow_filter = 1.0f;
+    bool volumetrics = true;
+    u32 depth_of_field = 3;
+    bool lens_flares = true;
+    bool motion_blur = true;
+    bool bloom = true;
+    bool ambient_occlusion = true;
+};
+
+/// Settings read from disk on first use.
+const PortSettings& Settings();
+
+/// Applies the settings to the runtime. Has to happen before the game is started.
+void ConfigureRuntime();
+
+/// Memory in MiB that the game needs on top of the console's for larger render targets.
+u32 ExtraMemoryMiB();
+
+/// Applies the settings to the game's executable, before any of its code runs.
+void ApplyToGame(u8* image, u64 image_size);
+
+} // namespace Deformers

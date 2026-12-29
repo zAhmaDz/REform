@@ -23,6 +23,7 @@
 #include "core/file_sys/fs.h"
 #include "core/ipc/ipc.h"
 #include "core/user_settings.h"
+#include "deformers/port_settings.h"
 #include "emulator.h"
 #include "imgui/big_picture/big_picture.h"
 
@@ -118,16 +119,6 @@ int main(int argc, char* argv[]) {
     // ---- Capture args after `--` verbatim ----
     app.allow_extras();
 
-    // ---- No-args behavior ----
-    if (argc == 1) {
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "shadPS4",
-                                 "This is a CLI application. Please use the '-b' flag for Big "
-                                 "Picture mode, or QTLauncher for a standalone GUI:\n"
-                                 "https://github.com/shadps4-emu/shadps4-qtlauncher/releases",
-                                 nullptr);
-        std::cout << app.help();
-        return -1;
-    }
 
     try {
         bool double_dash_found = false;
@@ -168,6 +159,7 @@ int main(int argc, char* argv[]) {
     // Load configurations
     EmulatorSettings.Load();
     UserSettings.Load();
+    Deformers::ConfigureRuntime();
 
     if (bigPicture) {
         BigPictureMode::Launch(argv[0], sameProcess);
@@ -194,8 +186,15 @@ int main(int argc, char* argv[]) {
             gamePath = gameArgs.front();
             gameArgs.erase(gameArgs.begin());
         } else {
-            LOG_ERROR(Debug, "Please provide a game path or ID.");
-            return 1;
+            const auto game = Common::FS::GetExecutableDirectory() / "game" / "eboot.bin";
+            if (!std::filesystem::exists(game)) {
+                SDL_ShowSimpleMessageBox(
+                    SDL_MESSAGEBOX_ERROR, "Deformers",
+                    "The game's files were not found. Start DeformersLauncher.exe to set them up.",
+                    nullptr);
+                return 1;
+            }
+            gamePath = game.string();
         }
     }
 
