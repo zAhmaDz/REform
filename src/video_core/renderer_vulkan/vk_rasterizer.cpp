@@ -897,6 +897,27 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, Shader::Backend::Binding
     }
 }
 
+/// Shaders may declare texture slots that the game never fills in. Hardware ignores a slot until it
+/// is sampled, but every declared slot is bound here, so leftover data has to be recognized first.
+static bool IsPlausibleImage(const AmdGpu::Image& tsharp) {
+    if (!tsharp.Valid()) {
+        return false;
+    }
+    const auto tile_mode = static_cast<u32>(tsharp.GetTileMode());
+    if (tile_mode > static_cast<u32>(AmdGpu::TileMode::Thick3DXThick)) {
+        return false;
+    }
+    const auto type = tsharp.GetType();
+    if (type == AmdGpu::ImageType::Color2DMsaa || type == AmdGpu::ImageType::Color2DMsaaArray) {
+        if (tsharp.last_level > 3) {
+            return false;
+        }
+    } else if (tsharp.base_level > tsharp.last_level) {
+        return false;
+    }
+    return tsharp.pitch >= tsharp.width;
+}
+
 void Rasterizer::PrepareTextures(const Shader::Info& stage, Shader::Backend::Bindings& binding,
                                  u32& num_images) {
     auto& stage_writes = stage_image_writes.emplace_back(StageImageWrites{
@@ -931,12 +952,14 @@ void Rasterizer::PrepareTextures(const Shader::Info& stage, Shader::Backend::Bin
 
         if (!memory->IsValidGpuMapping(tsharp.Address(), 0) ||
             !magic_enum::enum_contains(data_fmt) || !magic_enum::enum_contains(num_fmt) ||
-            !LiverpoolToVK::IsSurfaceFormatSupported(data_fmt, num_fmt)) {
+            !LiverpoolToVK::IsSurfaceFormatSupported(data_fmt, num_fmt) ||
+            !IsPlausibleImage(tsharp)) {
             LOG_WARNING(Render_Vulkan,
                         "Rejecting invalid T# address={:#x}, pitch={}, width={}, "
-                        "data_format={}, num_format={}",
-                        tsharp.Address(), tsharp.pitch, tsharp.width, static_cast<u32>(data_fmt),
-                        static_cast<u32>(num_fmt));
+                        "data_format={}, num_format={}, type={}, tile={}, levels={}-{}",
+                        tsharp.Address(), u32(tsharp.pitch), u32(tsharp.width),
+                        static_cast<u32>(data_fmt), static_cast<u32>(num_fmt), u32(tsharp.type),
+                        u32(tsharp.tiling_index), u32(tsharp.base_level), u32(tsharp.last_level));
             image_bindings[num_images++].image_id = {};
             write_image_descriptor(image_idx, 1, image_desc.is_written);
             continue;
@@ -948,6 +971,12 @@ void Rasterizer::PrepareTextures(const Shader::Info& stage, Shader::Backend::Bin
         for (auto i = 0; i < num_bindings; i++) {
             auto& [image_id, desc] = image_bindings[num_images++];
             std::construct_at(&desc, tsharp, image_desc);
+            if (!memory->IsValidGpuMapping(tsharp.Address() + desc.info.guest_size - 1, 0)) {
+                LOG_WARNING(Render_Vulkan, "Rejecting T# past mapped memory address={:#x} size={:#x}",
+                            tsharp.Address(), desc.info.guest_size);
+                image_id = {};
+                continue;
+            }
 
             if (mip_fallback_mode == Shader::MipStorageFallbackMode::ConstantIndex) {
                 ASSERT(num_bindings == 1);
