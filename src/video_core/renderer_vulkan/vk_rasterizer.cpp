@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <fmt/ranges.h>
 #include "common/debug.h"
 #include "core/debug_state.h"
 #include "core/emulator_settings.h"
@@ -227,6 +228,7 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
     const auto cmdbuf = scheduler.CommandBuffer();
     cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline->Handle());
 
+    instance.Checkpoint(cmdbuf, Instance::Step::Draw, pipeline->DebugId());
     if (is_indexed) {
         cmdbuf.drawIndexed(regs.num_indices, regs.num_instances.NumInstances(), 0,
                            s32(vertex_offset), instance_offset);
@@ -297,6 +299,7 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
     const auto cmdbuf = scheduler.CommandBuffer();
     cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline->Handle());
 
+    instance.Checkpoint(cmdbuf, Instance::Step::DrawIndirect, pipeline->DebugId());
     if (is_indexed) {
         ASSERT(sizeof(VkDrawIndexedIndirectCommand) == stride);
 
@@ -352,6 +355,7 @@ void Rasterizer::DispatchDirect() {
 
     const auto cmdbuf = scheduler.CommandBuffer();
     cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline->Handle());
+    instance.Checkpoint(cmdbuf, Instance::Step::Dispatch, pipeline->DebugId());
     cmdbuf.dispatch(cs_program.dim_x, cs_program.dim_y, cs_program.dim_z);
     DebugState.IncDispatch();
 
@@ -387,6 +391,7 @@ void Rasterizer::DispatchIndirect(VAddr address, u32 offset, u32 size) {
 
     const auto cmdbuf = scheduler.CommandBuffer();
     cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline->Handle());
+    instance.Checkpoint(cmdbuf, Instance::Step::DispatchIndirect, pipeline->DebugId());
     cmdbuf.dispatchIndirect(buffer->Handle(), base);
     DebugState.IncDispatch();
 
@@ -452,6 +457,7 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
         }
         set_writes.resize(set_writes.size() + stage->buffers.size() + stage->images.size() +
                           stage->samplers.size());
+        binding.BeginStage(u32(stage->sw_stage));
         BindBuffers(*stage, binding, push_data);
         PrepareTextures(*stage, binding, num_images);
         uses_dma |= stage->uses_dma;
@@ -877,12 +883,17 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, Shader::Backend::Binding
                 }
                 push_data.AddOffset(binding.buffer, adjust);
                 buffer_infos.emplace_back(buffer->Handle(), offset_aligned, size + adjust);
-                bound_buffers.emplace_back(buffer, offset, size, src_access);
+                // The GPU never writes to the stream buffer, so there is no hazard to track.
+                const bool is_streamed = buffer == &buffer_cache.GetStreamBuffer();
+                if (!is_streamed) {
+                    bound_buffers.emplace_back(buffer, offset, size, src_access);
+                }
                 if (desc.is_written) {
                     // Raw storage-buffer writes can also make an aliased cached image stale.
                     texture_cache.InvalidateMemoryFromGPU(vsharp.base_address, size);
                 }
-                needs_barrier |= runtime.IsBufferAccessed(buffer, offset, size, desc.is_written);
+                needs_barrier |= !is_streamed && !needs_barrier &&
+                                 runtime.IsBufferAccessed(buffer, offset, size, desc.is_written);
             }
         }
 
@@ -895,6 +906,27 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, Shader::Backend::Binding
         set_write.pBufferInfo = &buffer_infos.back();
         ++binding.buffer;
     }
+}
+
+const VideoCore::TextureCache::ImageDesc& Rasterizer::DescribeImage(
+    const AmdGpu::Image& tsharp, const Shader::ImageResource& image_desc) {
+    // Everything the constructor of the description reads from its arguments.
+    ImageDescKey key{.flags = 1u | u64(image_desc.is_depth) << 1 | u64(image_desc.is_array) << 2 |
+                              u64(image_desc.is_written) << 3};
+    static_assert(sizeof(tsharp) == sizeof(key.sharp));
+    std::memcpy(key.sharp.data(), &tsharp, sizeof(tsharp));
+
+    u64 hash = key.flags;
+    for (const u64 word : key.sharp) {
+        hash = (hash ^ word) * 0x9E3779B97F4A7C15ULL;
+        hash ^= hash >> 32;
+    }
+    auto& [cached_key, desc] = image_descs[hash % image_descs.size()];
+    if (cached_key != key) {
+        cached_key = key;
+        std::construct_at(&desc, tsharp, image_desc);
+    }
+    return desc;
 }
 
 void Rasterizer::PrepareTextures(const Shader::Info& stage, Shader::Backend::Bindings& binding,
@@ -948,7 +980,7 @@ void Rasterizer::PrepareTextures(const Shader::Info& stage, Shader::Backend::Bin
 
         for (auto i = 0; i < num_bindings; i++) {
             auto& [image_id, desc] = image_bindings[num_images++];
-            std::construct_at(&desc, tsharp, image_desc);
+            desc = DescribeImage(tsharp, image_desc);
             if (!memory->IsValidGpuMapping(tsharp.Address() + desc.info.guest_size - 1, 0)) {
                 LOG_WARNING(Render_Vulkan, "Rejecting T# past mapped memory address={:#x} size={:#x}",
                             tsharp.Address(), desc.info.guest_size);
@@ -1307,6 +1339,7 @@ void Rasterizer::DepthStencilCopy(bool is_depth, bool is_stencil) {
 }
 
 void Rasterizer::FillBuffer(VAddr address, u32 num_bytes, u32 value, bool is_gds) {
+    NextUploadEpoch();
     ASSERT_MSG(address % 4 == 0 && num_bytes % 4 == 0,
                "FillBuffer address and size must be a multiple of 4 bytes");
     if (!is_gds) {
@@ -1328,6 +1361,7 @@ void Rasterizer::FillBuffer(VAddr address, u32 num_bytes, u32 value, bool is_gds
 }
 
 void Rasterizer::CopyBuffer(VAddr dst, VAddr src, u32 num_bytes, bool dst_gds, bool src_gds) {
+    NextUploadEpoch();
     if (!dst_gds && !buffer_cache.IsRegionGpuModified(dst, num_bytes)) {
         if (!src_gds && !buffer_cache.IsRegionGpuModified(src, num_bytes) &&
             !texture_cache.FindImageFromRange(src, num_bytes)) {

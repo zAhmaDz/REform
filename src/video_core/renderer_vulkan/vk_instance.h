@@ -67,6 +67,27 @@ public:
         return queue_family_index;
     }
 
+    /// Logs what the driver knows about the reason after the device was lost.
+    void ReportDeviceLost() const;
+
+    enum class Step : u64 { Draw = 1, DrawIndirect, Dispatch, DispatchIndirect, Detile, Tile, FaultBuffer, Blit, Present, Fsr };
+
+    /// Same, with a description to be shown in the report.
+    void Checkpoint(vk::CommandBuffer cmdbuf, Step step, u64 id, auto&& describe) const {
+        if (checkpoints) [[unlikely]] {
+            const u64 seq = ++num_described;
+            described[seq % described.size()] = fmt::format("{:#x} {}", id, describe());
+            Checkpoint(cmdbuf, step, seq);
+        }
+    }
+
+    /// Notes the next step in the command buffer, for the report of a lost device.
+    void Checkpoint(vk::CommandBuffer cmdbuf, Step step, u64 id = 0) const {
+        if (checkpoints) [[unlikely]] {
+            cmdbuf.setCheckpointNV(reinterpret_cast<const void*>(u64(step) << 56 | (id & ((1ull << 56) - 1))));
+        }
+    }
+
     vk::Queue GetGraphicsQueue() const {
         return graphics_queue;
     }
@@ -553,6 +574,11 @@ private:
     bool image_2d_view_of_3d{};
     bool image_view_min_lod{};
     bool shader_clock{};
+    bool device_fault{};
+    bool checkpoints{};
+    mutable u64 num_described{};
+    mutable std::array<std::string, 4096> described{};
+    vk::UniqueDebugUtilsMessengerEXT address_callback{};
     bool supports_memory_budget{};
     bool supports_block_texel_view{};
     u64 total_memory_budget{};

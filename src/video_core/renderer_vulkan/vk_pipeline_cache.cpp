@@ -415,6 +415,7 @@ void PipelineCompiler::Queue(Job&& job) {
     {
         std::scoped_lock lock{mutex};
         jobs.push(std::move(job));
+        ++num_pending;
     }
     added.notify_one();
 }
@@ -431,6 +432,7 @@ void PipelineCompiler::Run(std::stop_token token) {
         jobs.pop();
         lock.unlock();
         job.pipeline->FinishBuild(job.runtime_infos, job.modules, job.sdata);
+        --num_pending;
     }
 }
 
@@ -473,7 +475,11 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
         }
     }
     // Leave the object out until the driver has compiled its shaders.
-    return it->second->IsReady() ? it->second.get() : nullptr;
+    if (it->second->IsReady()) {
+        return it->second.get();
+    }
+    Deformers::NoteMissingObjects(compiler.NumPending());
+    return nullptr;
 }
 
 const ComputePipeline* PipelineCache::GetComputePipeline() {
@@ -812,6 +818,7 @@ static void LogPermutationReason(const Shader::StageSpecialization& old_spec,
 PipelineCache::Result PipelineCache::GetProgram(HwStage hw_stage, SwStage sw_stage,
                                                 const Shader::ShaderParams& params,
                                                 Shader::Backend::Bindings& binding) {
+    binding.BeginStage(u32(sw_stage));
     auto runtime_info = BuildRuntimeInfo(hw_stage, sw_stage);
     auto [it_pgm, new_program] = program_cache.try_emplace(params.hash);
     if (new_program) {
@@ -847,6 +854,17 @@ PipelineCache::Result PipelineCache::GetProgram(HwStage hw_stage, SwStage sw_sta
         auto new_info = Shader::Info(hw_stage, sw_stage, params);
         LogPermutationReason(program->modules.back().spec, spec, params.hash, perm_idx);
         module = CompileModule(new_info, runtime_info, params.code, perm_idx, binding);
+        // All permutations are bound with the resource lists of the first one.
+        if (new_info.buffers.size() != info.buffers.size() ||
+            new_info.images.size() != info.images.size() ||
+            new_info.samplers.size() != info.samplers.size()) {
+            LOG_CRITICAL(Render_Vulkan,
+                         "Permutation {} of {:#x} has {} buffers, {} images, {} samplers instead of "
+                         "{}, {}, {}",
+                         perm_idx, params.hash, new_info.buffers.size(), new_info.images.size(),
+                         new_info.samplers.size(), info.buffers.size(), info.images.size(),
+                         info.samplers.size());
+        }
 
         RegisterShaderMeta(info, spec.fetch_shader_data, spec, perm_hash, perm_idx);
         program->AddPermut(module, std::move(spec));

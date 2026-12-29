@@ -35,6 +35,7 @@ struct Frame {
     vk::Semaphore ready_semaphore;
     u64 ready_tick;
     bool is_hdr{false};
+    u32 num_missing{}; // shaders that were not ready for this picture
     u8 id{};
 
     ImTextureID imgui_texture;

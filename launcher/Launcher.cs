@@ -166,6 +166,13 @@ class Launcher {
         };
     }
 
+    static Option[] ControlOptions() {
+        return new[] {
+            new Option("Button pictures", "Shown while you play with a gamepad.", new Choice("Xbox", "button_icons", "xbox"), new Choice("PlayStation", "button_icons", "playstation"), new Choice("Match my gamepad", "button_icons", "auto")),
+            new Option("Player 1 in split screen", "With the keyboard as player 1, three gamepads are enough for four players.", new Choice("First gamepad", "keyboard_player", false), new Choice("Keyboard and mouse", "keyboard_player", true)),
+        };
+    }
+
     static Option[] GameOptions() {
         return new[] {
             new Option("Volume", "", Enumerable.Range(0, 11).Select(i => new Choice(i * 10 + " %", "volume", i * 10)).ToArray()),
@@ -281,13 +288,14 @@ class Launcher {
         string art = Path.Combine(Root, "game", "sce_sys", "pic1.png");
         try { if (File.Exists(art)) using (var file = File.OpenRead(art)) Find<Image>("Art").Source = Picture(file); } catch (Exception e) { if (!(e is IOException || e is NotSupportedException)) throw; }
 
-        var defaults = new Choice("", "window_mode", "borderless", "vsync", false, "show_fps", false, "volume", 100, "player_name", "Player", "detailed_log", false);
+        var defaults = new Choice("", "window_mode", "borderless", "vsync", false, "show_fps", false, "volume", 100, "player_name", "Player", "detailed_log", false, "button_icons", "xbox", "keyboard_player", false);
         Load();
         foreach (var p in defaults.Values.Concat(Presets[1].Values).Concat(Native().Values).Concat(new[] { new KeyValuePair<string, object>("fps_limit", 0) }))
             if (!settings.ContainsKey(p.Key)) settings[p.Key] = p.Value;
 
         AddTab("Display", () => ShowOptions("Display", "", DisplayOptions()), startPage == "display");
         AddTab("Quality", () => ShowOptions("Quality", "", QualityOptions()), startPage == "quality");
+        AddTab("Controls", () => ShowOptions("Controls", "Keyboard, mouse and gamepads all work without setup. Keys can be changed in the game, under Options. Other players join in the main menu with the Menu button of their gamepad.", ControlOptions()), startPage == "controls");
         AddTab("Game", () => { ShowOptions("Game", "", GameOptions()); AddNameBox(); }, startPage == "game");
         Find<Button>("PlayButton").Click += (s, e) => Play();
         window.Activated += (s, e) => CheckFiles();

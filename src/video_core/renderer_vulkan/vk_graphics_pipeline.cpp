@@ -507,12 +507,16 @@ template void GraphicsPipeline::GetVertexInputs(
 
 void GraphicsPipeline::BuildDescSetLayout(bool preloading) {
     boost::container::small_vector<vk::DescriptorSetLayoutBinding, 32> bindings;
-    u32 binding{};
+    Shader::Backend::Bindings range{};
+    u32& binding = range.unified;
+    u32 num_descriptors{};
 
     for (const auto* stage : stages) {
         if (!stage) {
             continue;
         }
+        range.BeginStage(u32(stage->sw_stage));
+        const u32 first_binding = binding;
         const auto stage_bit = LogicalStageToStageBit[u32(stage->sw_stage)];
         for (const auto& buffer : stage->buffers) {
             const auto sharp =
@@ -544,8 +548,9 @@ void GraphicsPipeline::BuildDescSetLayout(bool preloading) {
                 .stageFlags = stage_bit,
             });
         }
+        num_descriptors += binding - first_binding;
     }
-    uses_push_descriptors = binding < instance.MaxPushDescriptors();
+    uses_push_descriptors = num_descriptors < instance.MaxPushDescriptors();
     const auto flags = uses_push_descriptors
                            ? vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR
                            : vk::DescriptorSetLayoutCreateFlagBits{};

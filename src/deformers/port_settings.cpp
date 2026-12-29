@@ -9,6 +9,7 @@
 #include <numeric>
 #include <span>
 #include <vector>
+#include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
 #include "common/assert.h"
@@ -66,6 +67,9 @@ PortSettings Load() {
     read("button_icons", s.button_icons);
     read("keyboard_as_gamepad", s.keyboard_as_gamepad);
     read("frame_log", s.frame_log);
+    read("gpu_checkpoints", s.gpu_checkpoints);
+    read("test_gamepads", s.test_gamepads);
+    read("keyboard_player", s.keyboard_player);
     read("msaa", s.msaa);
     read("temporal_aa", s.temporal_aa);
     read("shadow_resolution", s.shadow_resolution);
@@ -212,6 +216,9 @@ void ConfigureRuntime() {
     config.SetLogFilter(s.detailed_log ? "" : "*:Error");
     config.SetLogSync(s.detailed_log);
     UserSettings.GetUserManager().RenameUser(1000, s.player_name);
+    for (s32 i = 1; i < 4; ++i) {
+        UserSettings.GetUserManager().RenameUser(1000 + i, fmt::format("Player {}", i + 1));
+    }
 }
 
 u32 ExtraMemoryMiB() {

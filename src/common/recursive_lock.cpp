@@ -1,37 +1,51 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <unordered_map>
+#include <array>
 #include "common/assert.h"
 #include "common/recursive_lock.h"
 
 namespace Common::Detail {
 
 struct RecursiveLockState {
+    void* mutex;
     RecursiveLockType type;
     int count;
 };
 
-thread_local std::unordered_map<void*, RecursiveLockState> g_recursive_locks;
+/// A thread holds only a few of these locks at the same time.
+static constexpr size_t MaxHeldLocks = 16;
+static thread_local std::array<RecursiveLockState, MaxHeldLocks> held_locks{};
+static thread_local size_t num_held_locks{};
 
 bool IncrementRecursiveLock(void* mutex, RecursiveLockType type) {
-    auto& state = g_recursive_locks[mutex];
-    if (state.count == 0) {
-        ASSERT(state.type == RecursiveLockType::None);
-        state.type = type;
+    for (size_t i = num_held_locks; i-- > 0;) {
+        auto& state = held_locks[i];
+        if (state.mutex == mutex) {
+            ASSERT(state.type == type);
+            ++state.count;
+            return false;
+        }
     }
-    ASSERT(state.type == type);
-    return state.count++ == 0;
+    ASSERT_MSG(num_held_locks < MaxHeldLocks, "Too many recursive locks");
+    held_locks[num_held_locks++] = {mutex, type, 1};
+    return true;
 }
 
 bool DecrementRecursiveLock(void* mutex, RecursiveLockType type) {
-    auto& state = g_recursive_locks[mutex];
-    ASSERT(state.type == type && state.count > 0);
-    if (--state.count == 0) {
-        state.type = RecursiveLockType::None;
-        return true;
+    for (size_t i = num_held_locks; i-- > 0;) {
+        auto& state = held_locks[i];
+        if (state.mutex != mutex) {
+            continue;
+        }
+        ASSERT(state.type == type && state.count > 0);
+        if (--state.count == 0) {
+            state = held_locks[--num_held_locks];
+            return true;
+        }
+        return false;
     }
-    return false;
+    UNREACHABLE_MSG("Lock is not held");
 }
 
 } // namespace Common::Detail

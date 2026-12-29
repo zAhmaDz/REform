@@ -29,10 +29,16 @@ struct PortSettings {
     bool detailed_log = false;
     // Button icons while a gamepad is used: xbox, playstation or auto (by the type of gamepad).
     std::string button_icons = "xbox";
+    // Keeps the first player for the keyboard, gamepads belong to the other players.
+    bool keyboard_player = false;
     // Plays a gamepad with the keyboard instead of using the keyboard controls of the game.
     bool keyboard_as_gamepad = false;
     // Writes the time of each frame to a file, to measure performance.
     bool frame_log = false;
+    // Notes every step on the GPU, to find the one that lost the device.
+    bool gpu_checkpoints = false;
+    // Number of gamepads to simulate, to test split screen.
+    u32 test_gamepads = 0;
 
     bool msaa = true;
     bool temporal_aa = true;

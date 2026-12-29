@@ -217,17 +217,37 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 s
     const bool is_written = True(flags & ObtainBufferFlags::IsWritten);
     const bool is_texel_buffer = True(flags & ObtainBufferFlags::IsTexelBuffer);
     const bool skip_stream_buffer = True(flags & ObtainBufferFlags::IgnoreStreamBuffer);
+    const u64 hash = (device_addr >> 2) * 0x9E3779B97F4A7C15ULL ^ size * 0xC2B2AE3D27D4EB4FULL;
+    RecentUpload& recent = recent_uploads[(hash >> 40) % NumRecentUploads];
+    const u64 tick = scheduler.CurrentTick();
+    const bool is_recent = !is_written && recent.addr == device_addr && recent.size == size &&
+                           recent.epoch == upload_epoch && recent.tick == tick;
     // For read-only buffers use device local stream buffer to reduce renderpass breaks.
     if (!is_written && !skip_stream_buffer && size <= STREAM_THRESHOLD &&
         !IsRegionGpuModified(device_addr, size)) {
+        if (is_recent && recent.streamed) {
+            return {&stream_buffer, recent.offset};
+        }
         const auto [data, offset] = stream_buffer.Map(size, instance.UniformMinAlignment());
         memory->CopySparseMemory(device_addr, data, size);
         stream_buffer.Commit();
+        recent = {device_addr, size, true, upload_epoch, tick, offset};
+        if (recent_epoch != upload_epoch) {
+            recent_epoch = upload_epoch;
+            recent_start = ~0ULL;
+            recent_end = 0;
+        }
+        recent_start = std::min(recent_start, device_addr);
+        recent_end = std::max(recent_end, device_addr + size);
         return {&stream_buffer, offset};
     }
     const u64 first_block = device_addr >> block_shift;
     const u64 last_block = (device_addr + size - 1) >> block_shift;
     const auto* arena = GetArena(first_block, last_block);
+    // Images can change the contents without the CPU, so texel buffers are always checked.
+    if (is_recent && !recent.streamed && !is_texel_buffer) {
+        return {arena, arena->Offset(device_addr)};
+    }
     EnsureResident(arena, first_block, last_block);
     if (is_written) {
         texture_cache.MarkAsMaybeGpuDirty(device_addr, size);
@@ -235,6 +255,8 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 s
     SynchronizeMemory(arena, device_addr, size, is_written, is_texel_buffer);
     if (is_written) {
         gpu_modified_ranges.Add(device_addr, size);
+    } else {
+        recent = {device_addr, size, false, upload_epoch, tick, 0};
     }
     return {arena, arena->Offset(device_addr)};
 }
@@ -572,7 +594,10 @@ void BufferCache::SubmitPendingArenaBinds(Vulkan::SubmitInfo& info) {
 
     info.AddWait(signal_sema, signal_tick);
     auto submit_result = instance.GetGraphicsQueue().bindSparse(sparse_info);
-    ASSERT_MSG(submit_result != vk::Result::eErrorDeviceLost, "Device lost during submit");
+    if (submit_result == vk::Result::eErrorDeviceLost) {
+        instance.ReportDeviceLost();
+        UNREACHABLE_MSG("Device lost during submit");
+    }
 
     pending_binds.clear();
 }

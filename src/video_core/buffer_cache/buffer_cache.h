@@ -91,6 +91,18 @@ public:
 
     void TickFrame();
 
+    /// Memory written by the CPU from here on has to be visible to the following commands.
+    void NextUploadEpoch() noexcept {
+        ++upload_epoch;
+    }
+
+    /// The command processor is about to write to this memory between two draws.
+    void OnCommandWrite(VAddr device_addr, u64 size) noexcept {
+        if (device_addr < recent_end && device_addr + size > recent_start) {
+            NextUploadEpoch();
+        }
+    }
+
     /// Invalidates any buffer in the logical page range.
     void InvalidateMemory(VAddr device_addr, u64 size, bool assume_locks = false);
 
@@ -161,6 +173,24 @@ private:
     std::unique_ptr<MemoryTracker> memory_tracker;
 
     StreamBuffer stream_buffer;
+
+    /// The game binds the same constants and vertices for many draws in a row. What has already
+    /// been uploaded for the commands at hand is remembered here, and doesn't have to be checked
+    /// or copied again until something could have changed it.
+    struct RecentUpload {
+        VAddr addr;
+        u32 size;
+        bool streamed;
+        u64 epoch;
+        u64 tick;
+        u64 offset;
+    };
+    static constexpr u32 NumRecentUploads = 8192;
+    std::vector<RecentUpload> recent_uploads = std::vector<RecentUpload>(NumRecentUploads);
+    u64 upload_epoch{1};
+    VAddr recent_start{~0ULL}; // of the streamed memory in this epoch
+    VAddr recent_end{};
+    u64 recent_epoch{};
     Buffer gds_buffer;
     std::unique_ptr<Buffer> null_index_buffer;
     RangeSet gpu_modified_ranges;

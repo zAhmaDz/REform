@@ -14,6 +14,7 @@ namespace Shader {
 static constexpr u32 NUM_USER_DATA_REGS = 16;
 static constexpr u32 NUM_IMAGES = 128;
 static constexpr u32 NUM_BUFFERS = 56;
+static constexpr u32 NUM_BUFFER_OFFSETS = 112; // of all stages together
 static constexpr u32 NUM_SAMPLERS = 64;
 static constexpr u32 NUM_FMASKS = 8;
 
@@ -157,7 +158,13 @@ struct ImageResource {
             image.GetType() == AmdGpu::ImageType::Cube && !is_array && !is_written;
         const bool is_stale_slot = is_table_slot && image.GetType() != AmdGpu::ImageType::Color2D &&
                                    image.GetType() != AmdGpu::ImageType::Color2DArray;
-        if (!image.Plausible() || is_stale_cube || is_stale_slot) {
+        // The slots are for textures that are filtered, which rules out these formats. FMask would
+        // even remove the image from the shader, and shift the bindings of all that follow.
+        const bool is_stale_format =
+            is_table_slot && (AmdGpu::IsFmask(image.GetDataFmt()) ||
+                              AmdGpu::IsInteger(image.GetNumberFmt()) ||
+                              image.GetNumberConversion() != AmdGpu::NumberConversion::None);
+        if (!image.Plausible() || is_stale_cube || is_stale_slot || is_stale_format) {
             image = AmdGpu::Image::Null(is_depth);
         } else if (is_depth) {
             const auto data_fmt = image.GetDataFmt();
@@ -245,7 +252,7 @@ struct PushData {
     float yoffset;
     float xscale;
     float yscale;
-    std::array<u8, NUM_BUFFERS> buf_offsets;
+    std::array<u8, NUM_BUFFER_OFFSETS> buf_offsets;
 
     void AddOffset(u32 binding, u32 offset) {
         ASSERT(offset < 256 && binding < buf_offsets.size());

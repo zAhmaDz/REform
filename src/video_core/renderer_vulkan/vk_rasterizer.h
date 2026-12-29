@@ -83,6 +83,14 @@ public:
     u64 Flush();
     void Finish();
     void OnSubmit();
+
+    /// See BufferCache.
+    void NextUploadEpoch() noexcept {
+        buffer_cache.NextUploadEpoch();
+    }
+    void OnCommandWrite(VAddr addr, u64 size) noexcept {
+        buffer_cache.OnCommandWrite(addr, size);
+    }
     void OnFence();
 
     PipelineCache& GetPipelineCache() {
@@ -122,6 +130,8 @@ private:
 
     void BindBuffers(const Shader::Info& stage, Shader::Backend::Bindings& binding,
                      Shader::PushData& push_data);
+    const VideoCore::TextureCache::ImageDesc& DescribeImage(
+        const AmdGpu::Image& tsharp, const Shader::ImageResource& image_desc);
     void PrepareTextures(const Shader::Info& stage, Shader::Backend::Bindings& binding,
                          u32& num_images);
     void BindTextures(u32 num_images);
@@ -163,6 +173,15 @@ private:
         VideoCore::TextureCache::ImageDesc desc;
     };
     std::array<ImageBinding, Shader::NUM_IMAGES * 2> image_bindings;
+
+    /// Most draws use images that were described before, working out their layout takes longer.
+    struct ImageDescKey {
+        std::array<u64, 4> sharp;
+        u64 flags;
+
+        bool operator==(const ImageDescKey&) const = default;
+    };
+    std::array<std::pair<ImageDescKey, VideoCore::TextureCache::ImageDesc>, 1024> image_descs{};
 
     struct StageImageWrites {
         u32 first_image_binding;

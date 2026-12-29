@@ -158,6 +158,9 @@ void Liverpool::Process(std::stop_token stoken) {
                 }
                 task = queue.submits.front();
             }
+            if (rasterizer) {
+                rasterizer->NextUploadEpoch();
+            }
             task.resume();
 
             if (task.done()) {
@@ -220,6 +223,9 @@ Liverpool::Task Liverpool::ProcessCeUpdate(std::span<const u32> ccb) {
         }
         case PM4ItOpcode::DumpConstRam: {
             const auto* dump_const = reinterpret_cast<const PM4DumpConstRam*>(header);
+            if (rasterizer) {
+                rasterizer->OnCommandWrite(dump_const->Address<VAddr>(), dump_const->Size());
+            }
             memcpy(dump_const->Address<void*>(),
                    cblock.constants_heap.data() + dump_const->Offset(), dump_const->Size());
             break;
@@ -803,6 +809,9 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
                     if (rasterizer) {
                         rasterizer->OnFence();
                     }
+                    if (rasterizer) {
+                        rasterizer->NextUploadEpoch();
+                    }
                     std::memcpy(address, write_data->data, data_size);
                 } else {
                     UNREACHABLE();
@@ -933,6 +942,9 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
                     const VAddr dst_addr = strmout->DstAddress<VAddr>();
                     auto* memory = Core::Memory::Instance();
                     if (dst_addr && memory && memory->IsValidMapping(dst_addr, sizeof(offset))) {
+                        if (rasterizer) {
+                            rasterizer->NextUploadEpoch();
+                        }
                         std::memcpy(reinterpret_cast<void*>(dst_addr),
                                     &vgt_strmout_buffer_filled_size[buf_idx], sizeof(offset));
                     }
@@ -1192,6 +1204,9 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             if (!write_data->wr_one_addr.Value()) {
                 if (rasterizer) {
                     rasterizer->OnFence();
+                }
+                if (rasterizer) {
+                    rasterizer->NextUploadEpoch();
                 }
                 std::memcpy(write_data->Address<void*>(), write_data->data, data_size);
             } else {

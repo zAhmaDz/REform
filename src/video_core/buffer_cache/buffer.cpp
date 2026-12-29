@@ -5,6 +5,7 @@
 
 #include "common/alignment.h"
 #include "common/assert.h"
+#include "common/logging/log.h"
 #include "video_core/buffer_cache/buffer.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
@@ -124,6 +125,11 @@ void UniqueBuffer::Create(vk::BufferCreateInfo& buffer_ci, MemoryType mem_type,
         auto bda_result = device.getBufferAddress(bda_info);
         ASSERT_MSG(bda_result != 0, "Failed to get buffer device address");
         bda_addr = bda_result;
+        if (mem_type == MemoryType::Sparse) {
+            // To make sense of the address in a report of a lost device.
+            LOG_INFO(Render_Vulkan, "Game memory on the GPU: {:#x} - {:#x}", bda_addr,
+                        bda_addr + buffer_ci.size);
+        }
     }
 }
 

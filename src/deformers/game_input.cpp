@@ -10,6 +10,7 @@
 
 #include "deformers/game_input.h"
 #include "deformers/port_settings.h"
+#include "deformers/test_gamepads.h"
 
 namespace Deformers {
 
@@ -23,6 +24,8 @@ constexpr u32 PlatformName = 0x85d253; // "ps4", seen by the menu scripts
 
 constexpr u32 GameClient = 0xe333c0;   // pointer to the object with the settings of the game
 constexpr u32 ClientConfig = 0x60;    // offset of client_config.json in it
+constexpr u32 CursorEnabled = 0xe48530; // the game shows its cursor if one of these isn't 0
+constexpr u32 CursorOverride = 0xe48534;
 
 // Calls in the functions that show and change the key bindings. They pass a null pointer in place
 // of the settings.
@@ -51,6 +54,7 @@ static GameMouse mouse{};
 static std::array<bool, 5> pressed{}; // since the last read, so that short clicks aren't lost
 static std::array<bool, 5> held{};
 
+static std::atomic<SDL_Window*> game_window{};
 static std::atomic<bool> mouse_look{};
 static std::atomic<bool> using_keyboard{};
 static std::atomic<u32> icon_style{};
@@ -78,7 +82,22 @@ static s32 PS4_SYSV_ABI OnReadKeyboard(u64 index, KeyState* out) {
     return 0;
 }
 
+/// Captures the mouse while it turns the camera and releases it in menus.
+static void UpdateMouseLook() {
+    const auto flag = [](u32 offset) {
+        return *reinterpret_cast<const volatile u32*>(game_image + offset) != 0;
+    };
+    const bool look = !flag(CursorEnabled) && !flag(CursorOverride);
+    if (game_window == nullptr || mouse_look.exchange(look) == look) {
+        return;
+    }
+    SDL_RunOnMainThread(
+        [](void*) { SDL_SetWindowRelativeMouseMode(game_window, mouse_look.load()); }, nullptr,
+        false);
+}
+
 static s32 PS4_SYSV_ABI OnReadMouse(u8* device) {
+    UpdateMouseLook();
     std::scoped_lock lock{mouse_mutex};
     for (u32 i = 0; i < mouse.buttons.size(); ++i) {
         mouse.buttons[i] = held[i] || pressed[i] ? 1.0f : 0.0f;
@@ -154,6 +173,7 @@ static void ConnectBindings() {
 
 void ConnectInput(u8* image) {
     game_image = image;
+    AddTestGamepads(Settings().test_gamepads);
     Redirect(ReadMouse, reinterpret_cast<void*>(&OnReadMouse));
     ConnectIconStyle();
     if (Settings().keyboard_as_gamepad) {
@@ -175,9 +195,13 @@ static void UseKeyboard(bool keyboard) {
 }
 
 bool ProcessInputEvent(SDL_Window* window, const SDL_Event& event) {
+    if (ControlTestGamepads(event)) {
+        return true;
+    }
     if (game_image == nullptr || Settings().keyboard_as_gamepad) {
         return false;
     }
+    game_window = window;
     switch (event.type) {
     case SDL_EVENT_WINDOW_FOCUS_LOST: {
         std::scoped_lock lock{mouse_mutex};

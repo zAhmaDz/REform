@@ -12,6 +12,13 @@
 #include "sdl_window.h"
 #include "video_core/renderdoc.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
+#include <deque>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include "common/path_util.h"
+#include "core/debug_state.h"
+#include "deformers/port_settings.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
 
@@ -211,6 +218,104 @@ std::string Instance::GetDriverVersionName() {
     return GetReadableVersion(version);
 }
 
+struct AddressEvent {
+    u64 start, size;
+    bool bound;
+    std::string name;
+    u32 time;
+};
+static std::mutex address_mutex;
+static std::deque<AddressEvent> address_events;
+
+static VKAPI_ATTR VkBool32 VKAPI_CALL AddressCallback(vk::DebugUtilsMessageSeverityFlagBitsEXT,
+                                                      vk::DebugUtilsMessageTypeFlagsEXT,
+                                                      const vk::DebugUtilsMessengerCallbackDataEXT* data,
+                                                      void*) {
+    for (auto* p = static_cast<const vk::BaseInStructure*>(data->pNext); p; p = p->pNext) {
+        if (p->sType != vk::StructureType::eDeviceAddressBindingCallbackDataEXT) {
+            continue;
+        }
+        const auto& d = *reinterpret_cast<const vk::DeviceAddressBindingCallbackDataEXT*>(p);
+        std::string name = "?";
+        if (data->objectCount) {
+            const auto& o = data->pObjects[0];
+            name = fmt::format("{} {:#x} {}", vk::to_string(o.objectType), o.objectHandle,
+                               o.pObjectName ? o.pObjectName : "");
+        }
+        std::scoped_lock lk{address_mutex};
+        address_events.push_back({d.baseAddress, d.size,
+                                  d.bindingType == vk::DeviceAddressBindingTypeEXT::eBind, name,
+                                  u32(DebugState.GetFrameNum())});
+        if (address_events.size() > 2000000) {
+            address_events.pop_front();
+        }
+    }
+    return VK_FALSE;
+}
+
+void Instance::ReportDeviceLost() const {
+    LOG_CRITICAL(Render_Vulkan, "Device lost at frame {}, {} address events", DebugState.GetFrameNum(), address_events.size());
+    if (checkpoints) {
+        for (const auto& c : graphics_queue.getCheckpointDataNV()) {
+            const u64 marker = reinterpret_cast<u64>(c.pCheckpointMarker);
+            LOG_CRITICAL(Render_Vulkan, "  {}: step {}, id {:#x}", vk::to_string(c.stage),
+                         marker >> 56, marker & ((1ull << 56) - 1));
+            if (Step(marker >> 56) == Step::DrawIndirect) {
+                LOG_CRITICAL(Render_Vulkan, "    {}", described[(marker & ((1ull << 56) - 1)) % described.size()]);
+            }
+        }
+    }
+    if (!device_fault) {
+        LOG_CRITICAL(Render_Vulkan, "Device lost, no details available");
+        return;
+    }
+    vk::DeviceFaultCountsEXT counts{};
+    if (device->getFaultInfoEXT(&counts, nullptr) != vk::Result::eSuccess) {
+        return;
+    }
+    std::vector<vk::DeviceFaultAddressInfoEXT> addresses(counts.addressInfoCount);
+    std::vector<vk::DeviceFaultVendorInfoEXT> vendor(counts.vendorInfoCount);
+    counts.vendorBinarySize = 0;
+    vk::DeviceFaultInfoEXT info{};
+    info.pAddressInfos = addresses.data();
+    info.pVendorInfos = vendor.data();
+    const auto result = device->getFaultInfoEXT(&counts, &info);
+    LOG_CRITICAL(Render_Vulkan, "Device lost: {} ({})", info.description.data(),
+                 vk::to_string(result));
+    for (const auto& address : addresses) {
+        LOG_CRITICAL(Render_Vulkan, "  {} at {:#x}, precision {:#x}",
+                     vk::to_string(address.addressType), address.reportedAddress,
+                     address.addressPrecision);
+        std::scoped_lock lk{address_mutex};
+        for (const auto& e : address_events) {
+            if (address.reportedAddress >= e.start && address.reportedAddress < e.start + e.size) {
+                LOG_CRITICAL(Render_Vulkan, "    {} {:#x} size {:#x} {} at {}", e.bound ? "bound" : "UNBOUND",
+                             e.start, e.size, e.name, e.time);
+            }
+        }
+    }
+    {
+        std::scoped_lock lk{address_mutex};
+        std::map<std::pair<u64, std::string>, std::pair<u64, u32>> live;
+        for (const auto& e : address_events) {
+            const auto key = std::pair{e.start, e.name.substr(0, e.name.find(' ', e.name.find("0x")))};
+            if (e.bound) {
+                live[key] = {e.size, e.time};
+            } else {
+                live.erase(key);
+            }
+        }
+        std::ofstream out{Common::FS::GetUserPath(Common::FS::PathType::LogDir) / "gpu_memory.txt"};
+        for (const auto& [key, value] : live) {
+            out << fmt::format("{:#x} - {:#x} {} at {}\n", key.first, key.first + value.first, key.second, value.second);
+        }
+    }
+    for (const auto& entry : vendor) {
+        LOG_CRITICAL(Render_Vulkan, "  {}: code {:#x}, data {:#x}", entry.description.data(),
+                     entry.vendorFaultCode, entry.vendorFaultData);
+    }
+}
+
 bool Instance::CreateDevice() {
     const vk::StructureChain feature_chain = physical_device.getFeatures2<
         vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan11Features,
@@ -359,6 +464,22 @@ bool Instance::CreateDevice() {
                  image_2d_view_of_3d_features.sampler2DViewOf3D);
     }
     image_view_min_lod = add_extension(VK_EXT_IMAGE_VIEW_MIN_LOD_EXTENSION_NAME);
+    device_fault = add_extension(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+    checkpoints = Deformers::Settings().gpu_checkpoints &&
+                  add_extension(VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME);
+    const bool address_report = Deformers::Settings().gpu_checkpoints &&
+                                add_extension(VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME);
+    if (address_report) {
+        const vk::DebugUtilsMessengerCreateInfoEXT ci = {
+            .messageSeverity = vk::DebugUtilsMessageSeverityFlagBitsEXT::eInfo |
+                               vk::DebugUtilsMessageSeverityFlagBitsEXT::eVerbose |
+                               vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning |
+                               vk::DebugUtilsMessageSeverityFlagBitsEXT::eError,
+            .messageType = vk::DebugUtilsMessageTypeFlagBitsEXT::eDeviceAddressBinding,
+            .pfnUserCallback = AddressCallback,
+        };
+        address_callback = Check(instance->createDebugUtilsMessengerEXTUnique(ci));
+    }
     supports_memory_budget = add_extension(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     shader_clock = add_extension(VK_KHR_SHADER_CLOCK_EXTENSION_NAME);
     if (shader_clock) {
@@ -549,7 +670,20 @@ bool Instance::CreateDevice() {
         vk::PhysicalDeviceShaderClockFeaturesKHR{
             .shaderSubgroupClock = shader_clock_features.shaderSubgroupClock,
         },
+        vk::PhysicalDeviceFaultFeaturesEXT{
+            .deviceFault = true,
+        },
+        vk::PhysicalDeviceAddressBindingReportFeaturesEXT{
+            .reportAddressBinding = true,
+        },
     };
+
+    if (!address_report) {
+        device_chain.unlink<vk::PhysicalDeviceAddressBindingReportFeaturesEXT>();
+    }
+    if (!device_fault) {
+        device_chain.unlink<vk::PhysicalDeviceFaultFeaturesEXT>();
+    }
 
     if (!custom_border_color) {
         device_chain.unlink<vk::PhysicalDeviceCustomBorderColorFeaturesEXT>();

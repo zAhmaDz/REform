@@ -53,6 +53,18 @@ public:
         return *stages[u32(stage)];
     }
 
+    /// Identifies the shaders in the report of a lost device.
+    u64 DebugId() const noexcept {
+        if (is_compute) {
+            return stages[u32(Shader::SwStage::Compute)]->pgm_hash;
+        }
+        const auto part = [&](Shader::SwStage stage) {
+            const auto* info = stages[u32(stage)];
+            return info ? info->pgm_hash & 0xfffffff : 0;
+        };
+        return part(Shader::SwStage::Fragment) << 28 | part(Shader::SwStage::Vertex);
+    }
+
     bool IsCompute() const {
         return is_compute;
     }

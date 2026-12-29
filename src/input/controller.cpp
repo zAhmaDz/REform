@@ -18,6 +18,7 @@
 #include "core/libraries/system/notification_ui.h"
 #include "core/libraries/system/userservice.h"
 #include "core/user_settings.h"
+#include "deformers/port_settings.h"
 #include "input/controller.h"
 
 namespace Input {
@@ -314,6 +315,7 @@ void GameControllers::TryOpenSDLControllers() {
     SDL_JoystickID* new_joysticks = SDL_GetGamepads(&controller_count);
     LOG_INFO(Input, "{} controllers are currently connected", controller_count);
 
+    const bool keyboard_player = Deformers::Settings().keyboard_player;
     std::unordered_set<SDL_JoystickID> assigned_ids;
     std::array<bool, 4> slot_taken{false, false, false, false};
 
@@ -338,6 +340,11 @@ void GameControllers::TryOpenSDLControllers() {
                 controllers[i]->m_low_battery_notified = false;
                 controllers[i]->m_pending_handover_notif = false;
                 SDL_CloseGamepad(pad);
+                if (i == 0) {
+                    // The first player goes on with the keyboard.
+                    controllers[i]->ConnectController(nullptr);
+                    continue;
+                }
                 controllers[i]->DisconnectController();
                 controllers[i]->user_id = -1;
                 slot_taken[i] = false;
@@ -363,7 +370,7 @@ void GameControllers::TryOpenSDLControllers() {
             continue;
         }
 
-        for (int i = 0; i < 4; i++) {
+        for (int i = keyboard_player ? 1 : 0; i < 4; i++) {
             if (!slot_taken[i]) {
                 auto u = UserManagement.GetUserByPlayerIndex(i + 1);
                 if (!u) {
@@ -414,7 +421,7 @@ void GameControllers::TryOpenSDLControllers() {
     }
     if (is_first_check) [[unlikely]] {
         is_first_check = false;
-        if (controller_count == 0) {
+        if (controller_count == 0 || keyboard_player) {
             auto u = UserManagement.GetUserByPlayerIndex(1);
             controllers[0]->user_id = u->user_id;
             controllers[0]->ConnectController(nullptr);

@@ -88,12 +88,17 @@ public:
 
     void Queue(Job&& job);
 
+    u32 NumPending() const noexcept {
+        return num_pending;
+    }
+
 private:
     void Run(std::stop_token token);
 
     std::mutex mutex;
     std::condition_variable_any added;
     std::queue<Job> jobs;
+    std::atomic<u32> num_pending{};
     std::vector<std::jthread> threads;
 };
 

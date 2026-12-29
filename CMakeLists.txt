@@ -928,6 +928,8 @@ set(COMMON src/common/logging/classes.cpp
            src/deformers/frame_log.h
            src/deformers/game_input.cpp
            src/deformers/game_input.h
+           src/deformers/test_gamepads.cpp
+           src/deformers/test_gamepads.h
            src/deformers/port_settings.h
            src/common/multi_level_page_table.h
            ${CMAKE_CURRENT_BINARY_DIR}/src/common/scm_rev.cpp
