@@ -70,6 +70,7 @@
         <TextBlock DockPanel.Dock="Top" Text="DEFORMERS" FontSize="27" FontWeight="Black" HorizontalAlignment="Center" Margin="0,0,0,20"/>
         <StackPanel x:Name="Tabs" DockPanel.Dock="Top"/>
         <Button x:Name="PlayButton" DockPanel.Dock="Bottom" Style="{StaticResource Play}" Content="PLAY"/>
+        <ProgressBar x:Name="Progress" DockPanel.Dock="Bottom" Height="8" Maximum="1" Margin="2,0,2,12" Visibility="Collapsed" Foreground="#FFFFC83D" Background="#FF3A2A66" BorderThickness="0"/>
         <TextBlock x:Name="Status" DockPanel.Dock="Bottom" TextWrapping="Wrap" Foreground="#FFCFC3EE" FontSize="13" Margin="2,0,2,10"/>
       </DockPanel>
       <Border Grid.Column="1" Margin="28,0,0,0" Background="#99150D28" CornerRadius="16" Padding="26,20">

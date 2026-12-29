@@ -16,6 +16,8 @@
 #include "common/logging/log.h"
 #include "common/path_util.h"
 #include "core/emulator_settings.h"
+#include "core/kernel/kernel.h"
+#include "core/libraries/host_call.h"
 #include "core/user_settings.h"
 #include "deformers/port_settings.h"
 
@@ -116,6 +118,7 @@ constexpr u32 InterfaceScale = 0x63c00a;      // the interface only shrinks with
 constexpr u32 InterfaceScaleEnd = 0x63c040;
 constexpr u32 DisplayOptionsLoad = 0x486393;  // reads the display options of the user profile
 constexpr u32 DisplayOptionsEnd = 0x48648f;
+constexpr u32 ClearTexture = 0x6ba810;        // clears the memory of a new texture with memset
 constexpr u32 QualityPresetPro = 0x869e74;
 constexpr u32 QualityPresetBase = 0x869ea8;
 constexpr u32 RenderPoolSizes = 0x82c660;     // sizes of four pools of render targets
@@ -144,12 +147,40 @@ std::array<u32, 5> PoolSizesMiB() {
     const PortSettings& s = Settings();
     const double resolution = s.render_width * double(s.render_height) / (1920.0 * 1080.0);
     const double shadows = std::max(s.shadow_resolution / 768.0, s.cascade_resolution / 1536.0);
-    const double scale = std::max({resolution, shadows * shadows, 1.0});
+    const double shadow_area = shadows * shadows;
+    // Measured use of the pools, for the targets that grow with the resolution and the shadow maps.
+    // Some pools are used for one after the other. Split screen needs less.
+    const std::array<double, 5> used{
+        6 + 67 * resolution + 144 * shadow_area,
+        34 * resolution,
+        std::max(25 * resolution, 23 * shadow_area),
+        42 * resolution,
+        std::max(35 * resolution, 37 * shadow_area),
+    };
     std::array<u32, 5> sizes{};
-    std::ranges::transform(ProPoolSizesMiB, sizes.begin(), [scale](u32 size) {
-        return static_cast<u32>(size * scale * 1.05) + 1;
-    });
+    for (size_t i = 0; i < sizes.size(); ++i) {
+        sizes[i] = std::max(ProPoolSizesMiB[i], static_cast<u32>(used[i] * 1.1) + 2);
+    }
     return sizes;
+}
+
+/// Clears the memory of a new texture. The game does this for whole sets of screen sized images in
+/// the middle of a match. Telling the renderer once saves an access violation for every page, and
+/// Windows has to map each page again on the first access after changing the protection. The other
+/// view of the memory is never protected.
+void PS4_SYSV_ABI ClearTextureMemory(u8* data, u64 size) {
+    auto* memory = Core::Memory::Instance();
+    memory->InvalidateMemory(reinterpret_cast<VAddr>(data), size);
+    const auto& backing_pages = memory->GetAddressSpace().BackingPages();
+    while (size) {
+        const VAddr address = reinterpret_cast<VAddr>(data);
+        const u64 offset = address % Core::GUEST_PAGE_SIZE;
+        const u64 clear_size = std::min<u64>(Core::GUEST_PAGE_SIZE - offset, size);
+        const auto* entry = backing_pages.find(address >> Core::GUEST_PAGE_BITS);
+        std::memset(entry && *entry ? *entry + offset : data, 0, clear_size);
+        data += clear_size;
+        size -= clear_size;
+    }
 }
 
 class Patcher {
@@ -228,9 +259,11 @@ u32 ExtraMemoryMiB() {
     constexpr u32 BasePoolsMiB = 300;
     const auto pools = PoolSizesMiB();
     const u32 total = std::accumulate(pools.begin(), pools.end(), 0u);
-    // Targets outside of the pools, such as the screen buffers, grow as well.
-    const u32 extra = total - BasePoolsMiB + total / 4;
-    return std::min((extra + 1) & ~1u, 2046u);
+    // The screen buffers are outside of the pools and grow as well.
+    const u32 screens = 4 * Settings().render_width * Settings().render_height / (256 * 1024);
+    // The game loses its way in memory for rendering of more than 2 GiB.
+    constexpr u32 Limit = 2048 - BaseGpuMemoryMiB - 2;
+    return std::min((total - BasePoolsMiB + screens + 1) & ~1u, Limit);
 }
 
 void ApplyToGame(u8* image, u64 image_size) {
@@ -239,6 +272,7 @@ void ApplyToGame(u8* image, u64 image_size) {
         !patch.Matches(ResolutionLoad, {0xc4, 0xc1, 0x78, 0x10}) ||
         !patch.Matches(InitialMsaaLoad, {0x41, 0x8b, 0x84, 0x24}) ||
         !patch.Matches(WindowSizeLoad, {0x41, 0x8b, 0x84, 0x24}) ||
+        !patch.Matches(ClearTexture, {0x48, 0x8b, 0xbd}) ||
         !patch.Matches(DisplayOptionsLoad, {0x48, 0x8d, 0x35})) {
         LOG_ERROR(Loader, "This is not version 1.05 of the game, port settings are not applied");
         return;
@@ -311,9 +345,22 @@ void ApplyToGame(u8* image, u64 image_size) {
     for (u32 i = 0; i < quality.size(); ++i) {
         store(QualityOptions + i * sizeof(u32), quality[i]);
     }
-    ASSERT(code.size() <= DisplayOptionsEnd - DisplayOptionsLoad);
-    code.resize(DisplayOptionsEnd - DisplayOptionsLoad, 0x90);
+    // Jump over the rest, which has room for the address of our function.
+    constexpr u32 DisplayOptionsSize = DisplayOptionsEnd - DisplayOptionsLoad;
+    constexpr u32 FunctionSlot = (DisplayOptionsEnd - 8) & ~7u;
+    ASSERT(DisplayOptionsLoad + code.size() + 5 <= FunctionSlot);
+    code.push_back(0xe9);
+    Append32(code, DisplayOptionsSize - static_cast<u32>(code.size()) - 4);
+    code.resize(DisplayOptionsSize, 0x90);
+    const u64 function = HleFunctionAddress<&ClearTextureMemory>();
+    std::memcpy(code.data() + (FunctionSlot - DisplayOptionsLoad), &function, sizeof(function));
     patch.Write(DisplayOptionsLoad, code);
+
+    // The data is in rdi already. mov rsi, r14; call [rip + disp]; nop
+    std::vector<u8> clear{0x4c, 0x89, 0xf6, 0xff, 0x15};
+    Append32(clear, FunctionSlot - (ClearTexture + 7 + 9));
+    clear.push_back(0x90);
+    patch.Write(ClearTexture + 7, clear);
 
     for (const u32 offset : MaxShadowLoads) {
         patch.Write32(offset + 1, s.shadow_resolution);

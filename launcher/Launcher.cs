@@ -8,6 +8,8 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
@@ -251,8 +253,12 @@ class Launcher {
 
     void CheckFiles() {
         bool ready = File.Exists(GameExe) && File.Exists(GameFile);
-        Find<Button>("PlayButton").IsEnabled = ready && game == null;
-        Status(game != null ? "The game is running." : ready ? "" : !File.Exists(GameExe) ? "Deformers.exe is missing next to the launcher." : "The game's files are missing from the \"game\" folder.");
+        bool setup = File.Exists(GameExe) && !File.Exists(GameFile);
+        var button = Find<Button>("PlayButton");
+        button.Content = unpacking != null ? "CANCEL" : setup ? "SET UP" : "PLAY";
+        button.IsEnabled = (ready || setup) && game == null;
+        if (unpacking != null) return;
+        Status(game != null ? "The game is running." : ready ? "" : !File.Exists(GameExe) ? "Deformers.exe is missing next to the launcher." : "First, unpack your copy of the game.");
     }
 
     void Play() {
@@ -267,6 +273,44 @@ class Launcher {
             int code = game.ExitCode; game = null; CheckFiles(); window.WindowState = WindowState.Normal; window.Activate();
             if (code != 0) Status("The game stopped unexpectedly (0x" + code.ToString("X8") + "). Details are in user\\log.");
         }));
+    }
+
+    // ---- First start ----
+
+    CancellationTokenSource unpacking;
+
+    static string Pick(string title) {
+        var dialog = new Microsoft.Win32.OpenFileDialog { Title = title, Filter = "PS4 package (*.pkg)|*.pkg" };
+        return dialog.ShowDialog() == true ? dialog.FileName : null;
+    }
+
+    async void SetUp(string basePkg, string updatePkg) {
+        if (basePkg == null) basePkg = Pick("Choose your Deformers game package");
+        if (basePkg == null) return;
+        if (updatePkg == null) updatePkg = Pick("Choose the 1.05 update package");
+        if (updatePkg == null) return;
+        unpacking = new CancellationTokenSource(); CheckFiles();
+        var bar = Find<ProgressBar>("Progress"); bar.Value = 0; bar.Visibility = Visibility.Visible;
+        double part = 0; string result = null;
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        timer.Tick += (s, e) => { bar.Value = part; Status(string.Format("Unpacking and checking the game, {0:0} %", part * 100)); };
+        timer.Start();
+        try {
+            await Task.Run(() => Setup.Run(basePkg, updatePkg, Path.Combine(Root, "game"), (p, t) => part = p, unpacking.Token));
+        } catch (OperationCanceledException) { result = "Canceled. Nothing is lost, you can start again.";
+        } catch (Exception e) {
+            var cause = e is AggregateException ? ((AggregateException)e).Flatten().InnerExceptions[0] : e;
+            if (!(cause is SetupException || cause is IOException || cause is UnauthorizedAccessException || cause is InvalidDataException)) throw;
+            result = cause is InvalidDataException ? "A package is damaged: " + cause.Message : cause.Message;
+        }
+        timer.Stop(); bar.Visibility = Visibility.Collapsed; unpacking = null;
+        CheckFiles(); if (result != null) Status(result); else { Status("Ready to play."); ShowArt(); }
+    }
+
+    void ShowArt() {
+        // The artwork belongs to the player's copy of the game and isn't part of the launcher.
+        string art = Path.Combine(Root, "game", "sce_sys", "pic1.png");
+        try { if (File.Exists(art)) using (var file = File.OpenRead(art)) Find<Image>("Art").Source = Picture(file); } catch (Exception e) { if (!(e is IOException || e is NotSupportedException)) throw; }
     }
 
     void AddTab(string name, Action show, bool selected) {
@@ -284,9 +328,7 @@ class Launcher {
         window = (Window)XamlReader.Load(Resource("MainWindow.xaml"));
         page = Find<StackPanel>("Page");
         var logo = Picture(Resource("deformers.png")); Find<Image>("Logo").Source = logo; window.Icon = logo;
-        // The artwork belongs to the player's copy of the game and isn't part of the launcher.
-        string art = Path.Combine(Root, "game", "sce_sys", "pic1.png");
-        try { if (File.Exists(art)) using (var file = File.OpenRead(art)) Find<Image>("Art").Source = Picture(file); } catch (Exception e) { if (!(e is IOException || e is NotSupportedException)) throw; }
+        ShowArt();
 
         var defaults = new Choice("", "window_mode", "borderless", "vsync", false, "show_fps", false, "volume", 100, "player_name", "Player", "detailed_log", false, "button_icons", "xbox", "keyboard_player", false);
         Load();
@@ -297,12 +339,23 @@ class Launcher {
         AddTab("Quality", () => ShowOptions("Quality", "", QualityOptions()), startPage == "quality");
         AddTab("Controls", () => ShowOptions("Controls", "Keyboard, mouse and gamepads all work without setup. Keys can be changed in the game, under Options. Other players join in the main menu with the Menu button of their gamepad.", ControlOptions()), startPage == "controls");
         AddTab("Game", () => { ShowOptions("Game", "", GameOptions()); AddNameBox(); }, startPage == "game");
-        Find<Button>("PlayButton").Click += (s, e) => Play();
+        Find<Button>("PlayButton").Click += (s, e) => {
+            if (unpacking != null) unpacking.Cancel(); else if (File.Exists(GameFile)) Play(); else SetUp(null, null);
+        };
+        window.Closing += (s, e) => { if (unpacking != null) unpacking.Cancel(); };
         window.Activated += (s, e) => CheckFiles();
         CheckFiles();
         new Application().Run(window);
     }
 
     [STAThread]
-    static void Main(string[] args) { new Launcher().Run(args.Length > 0 ? args[0] : "display"); }
+    static void Main(string[] args) {
+        if (args.Length == 4 && args[0] == "--unpack") {
+            // DeformersLauncher.exe --unpack <game.pkg> <update.pkg> <folder>
+            try { Setup.Run(args[1], args[2], args[3], (p, t) => { }, CancellationToken.None); }
+            catch (Exception e) { File.WriteAllText(args[3] + ".error.txt", e.ToString()); Environment.Exit(1); }
+            return;
+        }
+        new Launcher().Run(args.Length > 0 ? args[0] : "display");
+    }
 }

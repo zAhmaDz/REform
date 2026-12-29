@@ -168,22 +168,11 @@ std::filesystem::path GetInputConfigFile(const std::string& game_id) {
     }
     if (game_id == "global") {
         std::map<std::string, std::string> default_bindings_to_add = {
-            {"hotkey_capture_frame", "f12"},
-            {"hotkey_screenshot_with_overlays", "lalt, f12"},
             {"hotkey_fullscreen", "f11"},
             {"hotkey_show_fps", "f10"},
-            {"hotkey_pause", "f9"},
-            {"hotkey_reload_inputs", "f8"},
-            {"hotkey_toggle_mouse_to_joystick", "f7"},
-            {"hotkey_toggle_mouse_to_gyro", "f6"},
-            {"hotkey_add_virtual_user", "f5"},
-            {"hotkey_remove_virtual_user", "f4"},
-            {"hotkey_toggle_mouse_to_touchpad", "delete"},
             {"hotkey_quit", "lctrl, lshift, end"},
             {"hotkey_volume_up", "kpplus"},
             {"hotkey_volume_down", "kpminus"},
-            {"hotkey_emulator_settings", "f3"},
-            {"hotkey_toggle_friends", "f2"},
         };
         std::string legacy_capture_binding;
         bool legacy_capture_binding_found = false;
