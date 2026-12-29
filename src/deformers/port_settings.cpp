@@ -112,7 +112,8 @@ constexpr u32 ResolutionLoad = 0x201393;      // copies the output size to a glo
 constexpr u32 OutputResolution = 0xe4d4a0;
 constexpr u32 InitialMsaaLoad = 0x201364;     // the screen is created again if it changes
 constexpr u32 WindowSizeLoad = 0x203a8c;      // size of the window the game compares with
-constexpr u32 ViewResolutionLoad = 0x63c145;  // movabs rdi, {1920, 1080}
+constexpr u32 InterfaceScale = 0x63c00a;      // the interface only shrinks with the resolution
+constexpr u32 InterfaceScaleEnd = 0x63c040;
 constexpr u32 DisplayOptionsLoad = 0x486393;  // reads the display options of the user profile
 constexpr u32 DisplayOptionsEnd = 0x48648f;
 constexpr u32 QualityPresetPro = 0x869e74;
@@ -234,7 +235,7 @@ u32 ExtraMemoryMiB() {
 
 void ApplyToGame(u8* image, u64 image_size) {
     Patcher patch{image};
-    if (image_size < VsyncOption || !patch.Matches(ViewResolutionLoad, {0x48, 0xbf, 0x80, 0x07}) ||
+    if (image_size < VsyncOption || !patch.Matches(InterfaceScale, {0x74, 0x34, 0xc5, 0xf2}) ||
         !patch.Matches(ResolutionLoad, {0xc4, 0xc1, 0x78, 0x10}) ||
         !patch.Matches(InitialMsaaLoad, {0x41, 0x8b, 0x84, 0x24}) ||
         !patch.Matches(WindowSizeLoad, {0x41, 0x8b, 0x84, 0x24}) ||
@@ -265,8 +266,15 @@ void ApplyToGame(u8* image, u64 image_size) {
     Append32(window, s.render_height);
     window.insert(window.end(), {0x90, 0x90, 0x90});
     patch.Write(WindowSizeLoad, window);
-    patch.Write32(ViewResolutionLoad + 2, s.render_width);
-    patch.Write32(ViewResolutionLoad + 6, s.render_height);
+
+    // The interface is made for 1920x1080. Let it grow to keep its size on the screen.
+    // mov r8d, scale; vmovd xmm0, r8d; jmp InterfaceScaleEnd
+    std::vector<u8> interface{0x41, 0xb8};
+    Append32(interface, std::bit_cast<u32>(std::min(s.render_width / 1920.0f,
+                                                    s.render_height / 1080.0f)));
+    interface.insert(interface.end(), {0xc4, 0xc1, 0x79, 0x6e, 0xc0, 0xeb});
+    interface.push_back(static_cast<u8>(InterfaceScaleEnd - InterfaceScale - 13));
+    patch.Write(InterfaceScale, interface);
 
     const std::array<u32, 13> quality{
         s.msaa,
