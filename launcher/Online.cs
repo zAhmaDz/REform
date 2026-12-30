@@ -27,7 +27,7 @@ class Friend {
 }
 
 /// Finds the lobbies of friends without a server: by calling out in the home network, and with the
-/// address book of BitTorrent for friends elsewhere. Only the name is needed, like Ahmad#1234, so the
+/// address book of BitTorrent for friends elsewhere. Only the name is needed, like Blobby#1234, so the
 /// address of a host can be found by everybody who knows the name. Nothing is left there while not hosting.
 class Online : IDisposable {
     public const int GamePort = 47017, CallPort = 47019;

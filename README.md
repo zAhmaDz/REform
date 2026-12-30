@@ -1,211 +1,132 @@
-<!--
-SPDX-FileCopyrightText: 2026 shadPS4 Emulator Project
-SPDX-License-Identifier: GPL-2.0-or-later
--->
-
-<h1 align="center">
-  <br>
-  <a href="https://shadps4.net/"><img src="https://github.com/shadps4-emu/shadPS4/blob/main/.github/shadps4.png" width="220"></a>
-  <br>
-  <b>shadPS4</b>
-  <br>
-</h1>
-
-<h1 align="center">
- <a href="https://discord.gg/bFJxfftGW6">
-        <img src="https://img.shields.io/discord/1080089157554155590?color=5865F2&label=shadPS4%20Discord&logo=Discord&logoColor=white" width="275">
- <a href="https://github.com/shadps4-emu/shadPS4/releases/latest">
-        <img src="https://img.shields.io/github/downloads/shadps4-emu/shadPS4/total.svg" width="140">
- <a href="https://shadps4.net/">
-        <img src="https://img.shields.io/badge/shadPS4-website-8A2BE2" width="150">
- <a href="https://x.com/shadps4">
-        <img src="https://img.shields.io/badge/-Join%20us-black?logo=X&logoColor=white" width="100">
- <a href="https://github.com/shadps4-emu/shadPS4/stargazers">
-        <img src="https://img.shields.io/github/stars/shadps4-emu/shadPS4" width="120">
-</h1>
-
-|               Bloodborne by From Software                   |                     Hatsune Miku Project DIVA Future Tone by SEGA                         |
-| :-----------------------------------------------------------: | :--------------------------------------------------------------------------------------------: |
-| ![Bloodborne screenshot](./documents/Screenshots/1.png) | ![Project DIVA screenshot](./documents/Screenshots/2.png) |
-
-|                  Yakuza 0 by SEGA                     |                 DRIVECLUB™ by Evolution Studios                    |
-| :------------------------------------------------------------------------: | :------------------------------------------------------------------: |
-| ![Yakuza screenshot](./documents/Screenshots/3.png) | ![DRIVECLUB screenshot](./documents/Screenshots/4.png) |
-
-# General information
-
-**shadPS4** is an early **PlayStation 4** emulator for **Windows**, **Linux** and **macOS** written in C++.
-
-> [!IMPORTANT]
-> This is the emulator core, which does not include a GUI. If you just want to use the emulator as an end user, download the [**QtLauncher**](https://github.com/shadps4-emu/shadps4-qtlauncher/releases) instead.
-
-If you encounter problems or have doubts, do not hesitate to look at the [**Quickstart**](https://github.com/shadps4-emu/shadPS4/wiki/I.-Quick-start-%5BUsers%5D).\
-To verify that a game works, you can look at [**shadPS4 Game Compatibility**](https://github.com/shadps4-compatibility/shadps4-game-compatibility).\
-To discuss shadPS4 development, suggest ideas or to ask for help, join our [**Discord server**](https://discord.gg/bFJxfftGW6).\
-To get the latest news, go to our [**X (Twitter)**](https://x.com/shadps4) or our [**website**](https://shadps4.net/).\
-You can donate to the project via our [**Kofi page**](https://ko-fi.com/shadps4).
-
-# Status
-
-> [!IMPORTANT]
-> shadPS4 is early in development, don't expect a flawless experience.
-
-Currently, the emulator can successfully run games like [**Bloodborne**](https://www.youtube.com/watch?v=5sZgWyVflFM), [**Dark Souls Remastered**](https://www.youtube.com/watch?v=-3PA-Xwszts), [**Red Dead Redemption**](https://www.youtube.com/watch?v=Al7yz_5nLag), and many other games.
-
-# Why
-
-This project began for fun. Given our limited free time, it may take some time before shadPS4 can run more complex games, but we're committed to making small, regular updates.
-
-# Building
-
-## Docker
-
-For building shadPS4 in a containerized environment using Docker and VSCode, check the instructions here:  
-[**Docker Build Instructions**](https://github.com/shadps4-emu/shadPS4/blob/main/documents/building-docker.md)
-
-## Windows
-
-Check the build instructions for [**Windows**](https://github.com/shadps4-emu/shadPS4/blob/main/documents/building-windows.md).
-
-## Linux
-
-Check the build instructions for [**Linux**](https://github.com/shadps4-emu/shadPS4/blob/main/documents/building-linux.md).
-
-## macOS
-
-Check the build instructions for [**macOS**](https://github.com/shadps4-emu/shadPS4/blob/main/documents/building-macos.md).
-
-> [!IMPORTANT]
-> macOS users need at least macOS 26.0 to run shadPS4. Intel Macs are not supported.
-
-# Usage examples
-
-> [!IMPORTANT]
-> For a user-friendly GUI, download the [**QtLauncher**](https://github.com/shadps4-emu/shadps4-qtlauncher/releases).
-
-To get the list of all available commands and also a more detailed description of what each command does, please refer to the `--help` flag's output.
-
-Below is a list of commonly used command patterns:
-```sh
-shadPS4 CUSA00001 # Searches for a game folder called CUSA00001 in the list of game install folders, and boots it.
-shadPS4 --fullscreen true --config-clean CUSA00001    # the game argument is always the last one,
-shadPS4 -g CUSA00001 --fullscreen true --config-clean # ...unless manually specified otherwise.
-shadPS4 /path/to/game.elf # Boots a PS4 ELF file directly. Useful if you want to boot an executable that is not named eboot.bin.
-shadPS4 CUSA00001 -- -flag1 -flag2 # Passes '-flag1' and '-flag2' to the game executable in argv.
-```
-
-# Debugging and reporting issues
-
-For more information on how to test, debug and report issues with the emulator or games, read the [**Debugging documentation**](https://github.com/shadps4-emu/shadPS4/blob/main/documents/Debugging/Debugging.md).
-
-# Keyboard and Mouse Mappings
-
-> [!NOTE]
-> Some keyboards may also require you to hold the Fn key to use the F\* keys. Mac users should use the Command key instead of Control, and need to use Command+F11 for full screen to avoid conflicting with system key bindings.
-
-| Button | Function |
-|-------------|-------------|
-F10 | FPS Counter
-Ctrl+F10 | Video Debug Info
-F11 | Fullscreen
-F12 | Trigger RenderDoc Capture (or game-only screenshot if RenderDoc is unavailable)
-Alt+F12 | Capture screenshot including HUD/dialog overlays
-
-> [!NOTE]
-> Xbox and DualShock controllers work out of the box.
-
-| Controller button | Keyboard equivalent |
-|-------------|-------------|
-LEFT AXIS UP | W |
-LEFT AXIS DOWN | S |
-LEFT AXIS LEFT | A |
-LEFT AXIS RIGHT | D |
-RIGHT AXIS UP | I |
-RIGHT AXIS DOWN | K |
-RIGHT AXIS LEFT | J |
-RIGHT AXIS RIGHT | L |
-TRIANGLE | Numpad 8 or C |
-CIRCLE | Numpad 6 or B |
-CROSS | Numpad 2 or N |
-SQUARE | Numpad 4 or V |
-PAD UP | UP |
-PAD DOWN | DOWN |
-PAD LEFT | LEFT |
-PAD RIGHT | RIGHT |
-OPTIONS | RETURN |
-BACK BUTTON / TOUCH PAD | SPACE |
-L1 | Q |
-R1 | U |
-L2 | E |
-R2 | O |
-L3 | X |
-R3 | M |
-
-Keyboard and mouse inputs can be customized in the settings menu by clicking the Controller button, and further details and help on controls are  also found there. Custom bindings are saved per-game. Inputs support up to three keys per binding, mouse buttons, mouse movement mapped to joystick input, and more.
-
-
-# Firmware files
-
-shadPS4 can load some PlayStation 4 firmware files.
-The following firmware modules are supported and must be placed in shadPS4's `sys_modules` folder.
-
 <div align="center">
 
-| Modules                        | Modules                        | Modules                        | Modules                        |
-|--------------------------------|--------------------------------|--------------------------------|--------------------------------|
-| libSceAt9Enc.sprx              | libSceAudiodec.sprx            | libSceAudiodecCpu.sprx         | libSceAudiodecCpuDdp.sprx      |
-| libSceAudiodecCpuDtsHdLbr.sprx | libSceAudiodecCpuHevag.sprx    | libSceAudiodecCpuM4aac.sprx    | libSceAvPlayer.sprx            |
-| libSceAvPlayerStreaming.sprx   | libSceBeisobmf.sprx            | libSceBemp2sys.sprx            | libSceCesCs.sprx               |
-| libSceFont.sprx                | libSceFontFt.sprx              | libSceFreeTypeOl.sprx          | libSceFreeTypeOptOl.sprx       |
-| libSceFreeTypeOt.sprx          | libSceJpegDec.sprx             | libSceJpegEnc.sprx             | libSceJson.sprx                |
-| libSceJson2.sprx               | libSceLibcInternal.sprx        | libSceNgs2.sprx                | libScePngEnc.sprx              |
-| libScePsmKitSystem.sprx        | libSceRtc.sprx                 | libSceRudp.sprx                | libSceSystemGesture.sprx       |
-| libSceUlt.sprx                 | libSceWkFontConfig.sprx        | libSceXml.sprx                 | libSceDepth.sprx               |
-| libScePadTracker.sprx          | libSceMoveTracker.sprx         |
+<img src="docs/images/banner.png" alt="REform" width="720">
+
+# REform: Deformers on PC
+
+**An unofficial native PC port of Deformers (Ready at Dawn, 2017), made from the PS4 version. Bring your own game.**
+
+### Ported by _AhmaD_
+
+[**Download**](https://github.com/zAhmaDz/REform/releases/latest) · [How to install](#install) · [Play with friends](#play-with-friends) · [Build from source](docs/BUILDING.md) · [Report a problem](https://github.com/zAhmaDz/REform/issues)
+
+![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square)
+![Vulkan](https://img.shields.io/badge/Vulkan-1.3-AC162C?style=flat-square)
+![Licence](https://img.shields.io/badge/licence-GPL--2.0--or--later-blue?style=flat-square)
+
+Discord: `xxahmad_gamesxx` · GitHub: [zAhmaDz](https://github.com/zAhmaDz) · Twitter: [@AhmadThambtha](https://x.com/AhmadThambtha)
+
 </div>
 
-> [!Caution]
-> The above modules are required to run the games properly and must be dumped from your legally owned PlayStation 4 console.
+> [!IMPORTANT]
+> **No game files are included here or in the downloads.** You need your own copy of Deformers for PS4 and its 1.05 update. This is a fan project and is not affiliated with Ready at Dawn or Sony.
 
+| | |
+|---|---|
+| ![The start screen](docs/images/start.jpg) | ![A match in the desert](docs/images/desert.jpg) |
+| ![A match between the circus tents](docs/images/tents.jpg) | ![Four players in split screen](docs/images/split-screen.jpg) |
+| ![The launcher](docs/images/launcher.jpg) | ![Dressing up blobs in the launcher](docs/images/launcher-blobs.jpg) |
 
+## What is this
 
-# Main team
+Deformers is a physics brawler about squishy blobs that knock each other off an island. Its servers are gone. REform brings it to Windows with its own launcher, and online matches that one of the players hosts.
 
-- [**georgemoralis**](https://github.com/georgemoralis)
-- [**psucien**](https://github.com/psucien)
-- [**viniciuslrangel**](https://github.com/viniciuslrangel)
-- [**roamic**](https://github.com/roamic)
-- [**squidbus**](https://github.com/squidbus)
-- [**frodo**](https://github.com/baggins183)
-- [**Stephen Miller**](https://github.com/StevenMiller123)
-- [**kalaposfos13**](https://github.com/kalaposfos13)
+The game's original x86-64 code runs directly on your processor. The PS4 system around it is reimplemented, and its graphics are translated to Vulkan. That part is based on [shadPS4](https://github.com/shadps4-emu/shadPS4) and changed for this one game.
 
-Logo is done by [**Xphalnos**](https://github.com/Xphalnos)
+## Features
 
-<a href="https://github.com/shadps4-emu/shadPS4/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=shadps4-emu/shadPS4&max=24">
-</a>
+- **Launcher** with setup, graphics, controls, outfits and friends in one place
+- **Any resolution up to 4K** and an unlocked frame rate
+- **AMD FSR** upscaling and frame generation, on any graphics card
+- **NVIDIA DLSS** upscaling, [if you build it yourself](docs/BUILDING.md#nvidia-dlss)
+- **Mouse and keyboard** with keys you can change, and gamepads with Xbox button pictures
+- **Split screen** for up to four players on one PC
+- **Online with friends**, hosted by one of you: no server and no account
+- **Every shape, hat, face and taunt unlocked**, with outfits for each split screen player
 
-# Contributing
+## Status
 
-If you want to contribute, please read the [**CONTRIBUTING.md**](https://github.com/shadps4-emu/shadPS4/blob/main/CONTRIBUTING.md) file.\
-Open a PR and we'll check it :)
+Playable from the menu to the end of a match. On the one PC it was made on (Ryzen 5 5600X, RTX 3070, Windows 11) a test match ran at about 150 fps on average in 2560x1440 with DLSS.
 
+Not tested enough yet, so reports are very welcome:
 
-# Special Thanks
+- Online matches between two different homes. It works between PCs in the same home.
+- AMD and Intel graphics cards, and other Windows versions
+- A wide range of gamepads
 
-A few noteworthy teams/projects who've helped us along the way are:
+Known problems:
 
-- [**Panda3DS**](https://github.com/wheremyfoodat/Panda3DS): A multiplatform 3DS emulator from our co-author wheremyfoodat. They have been incredibly helpful in understanding and solving problems that came up from natively executing the x64 code of PS4 binaries
+- The first match can stutter, and parts of an island can be black for a second or two, while shaders are built. They are kept for the next time.
+- Frame generation pauses in split screen.
+- There is no Linux version.
 
-- [**fpPS4**](https://github.com/red-prig/fpPS4): The fpPS4 team has assisted massively with understanding some of the more complex parts of the PS4 operating system and libraries, by helping with reverse engineering work and research.
+## What you need
 
-- **yuzu**: Our shader compiler has been designed with yuzu's Hades compiler as a blueprint. This allowed us to focus on the challenges of emulating a modern AMD GPU while having a high-quality optimizing shader compiler implementation as a base.
+| | |
+|---|---|
+| System | Windows 10 or 11, 64 bit |
+| Graphics | A card with Vulkan 1.3 and a current driver |
+| Storage | About 7 GB for the game, on top of your packages |
+| Game | Your own PS4 package of Deformers and its **1.05** update, both from the same region |
 
-- [**felix86**](https://github.com/OFFTKP/felix86): A new x86-64 → RISC-V Linux userspace emulator
+Packages that are still locked to a console can't be opened, and this project doesn't help with that.
 
-- [**emudev.org**](https://emudev.org/): A network of people interested in the documentation, emulation, simulation and re-implementation of hardware near extinction . Belongs to my friend skmp and me (shadow) also a member of it
+## Install
 
-# License
+1. Download `REform-windows-x64.zip` from the [latest release](https://github.com/zAhmaDz/REform/releases/latest) and unpack it into a new folder.
+2. Start `DeformersLauncher.exe` and press **SET UP**.
+3. Choose your game package and your update package. Unpacking takes a few minutes.
+4. Pick your settings and press **PLAY**.
 
-- [**GPL-2.0 license**](https://github.com/shadps4-emu/shadPS4/blob/main/LICENSE)
+Windows may warn about an unknown publisher, because the program isn't signed. If you don't want to trust the download, [build it yourself](docs/BUILDING.md).
+
+### Keys
+
+| Key | Does | Key | Does |
+|---|---|---|---|
+| Mouse | look, menus | Left mouse | shoot |
+| W A S D | move | Right mouse | charge |
+| Space | jump, OK | Shift | grab |
+| Q | power | Ctrl | shield |
+| R | ready in the lobby | Esc | menu, back |
+| F10 | frame rate | F11 | full screen |
+| F12 | screenshot | | |
+
+## Play with friends
+
+Everybody needs REform and their own copy of the game.
+
+1. Open **Friends** in the launcher and press **Go online**.
+2. Send each other your full names, like `Blobby#1234`, and add them.
+3. One of you presses **Host a match**. The others see it within about half a minute and press **Join**.
+4. In the lobby, everybody presses **R** (X on a gamepad).
+
+If a friend can't get in, the router of the host has to let **UDP port 47017** through. The launcher asks the router to do that, but not every router agrees. Let somebody else host, or use a free network app such as Tailscale, ZeroTier or Radmin VPN and **Join by address**.
+
+> [!NOTE]
+> The launcher finds friends through the public address book of BitTorrent (DHT). Nothing is downloaded or shared there, but whoever knows your full name can look up your home's internet address while you host. Only give it to friends.
+
+## Reporting a problem
+
+Turn on **Detailed log** on the Game page of the launcher, make it happen again, and [open an issue](https://github.com/zAhmaDz/REform/issues) with your graphics card, what you did, and the log from `user\log`. Please never attach game files.
+
+## Where things are
+
+| Folder | What it is |
+|---|---|
+| [`launcher`](launcher) | The launcher (C#, WPF): settings, friends, outfits, unpacking |
+| [`src/deformers`](src/deformers) | Everything made for this game: upscalers, frame generation, online, input, outfits |
+| [`src`](src) | The PS4 runtime and the Vulkan renderer, from shadPS4 with changes |
+| [`docs`](docs) | How to build, and pictures |
+| `documents`, `externals`, `tests` | From shadPS4 |
+
+The first commit is shadPS4 0.22.0 as it was. Everything after it is this port.
+
+## Credits and licence
+
+- **Deformers** was made by [Ready at Dawn](https://www.readyatdawn.com/). The game, its name and its art belong to their owners. The pictures above show the game running from an own copy.
+- **[shadPS4](https://github.com/shadps4-emu/shadPS4)** and its contributors made the runtime this is built on. Problems with this port are not theirs, please don't report them there.
+- **FidelityFX** by AMD (MIT licence).
+- The port was written with the help of AI: Claude, by Anthropic.
+
+REform is free software under the [GPL-2.0-or-later](LICENSE), like shadPS4. Libraries keep their own licences, see [`LICENSES`](LICENSES).

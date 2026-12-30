@@ -1471,7 +1471,7 @@ target_include_directories(shadps4 PRIVATE "${SHADNET_PROTO_OUT}")
 
 # AMD's FidelityFX library is loaded when it is used.
 target_include_directories(shadps4 SYSTEM PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/../deps/fsr/sdk/ffx-api/include")
+    "${CMAKE_CURRENT_SOURCE_DIR}/externals/ffx-api")
 
 # NVIDIA's DLSS SDK is not free software and not part of this repository.
 set(DLSS_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../deps/dlss" CACHE PATH "Folder of the DLSS SDK")

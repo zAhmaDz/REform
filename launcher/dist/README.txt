@@ -56,7 +56,10 @@ IF SOMETHING IS WRONG
 ABOUT
   The game is by Ready at Dawn. This port has no game files; it runs your own
   copy. It is based on shadPS4 (GPL-2.0-or-later) with changes made for this
-  game. Licences are in the "licenses" folder. If you give Deformers.exe to
-  anyone else, you have to offer them its source code as well, and leave out
-  nvngx_dlss.dll: it belongs to NVIDIA and its licence doesn't go together
-  with the GPL. Don't share the "game" and "user" folders.
+  game. The source code is at https://github.com/zAhmaDz/REform and the
+  licences are in the "licenses" folder.
+
+  The download from GitHub has AMD FSR but not NVIDIA DLSS, because NVIDIA's
+  licence doesn't go together with the GPL. DLSS is there if you build the
+  port yourself. Don't share a copy with DLSS, or the "game" and "user"
+  folders.
