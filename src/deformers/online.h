@@ -14,4 +14,11 @@ void ConnectOnline(u8* image);
 /// Port in network byte order to use for a socket that the game opens without choosing one, or 0.
 u16 TakeOnlinePort();
 
+/// Tells which socket got that port.
+void SetOnlineSocket(s32 socket);
+
+/// Whether something that arrived is too short for the game's own header. The game doesn't check,
+/// and crashes on it.
+bool IsStrayPacket(s32 socket, const void* data, s64 size);
+
 } // namespace Deformers

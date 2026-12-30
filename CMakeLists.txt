@@ -938,6 +938,8 @@ set(COMMON src/common/logging/classes.cpp
            src/deformers/game_code.h
            src/deformers/online.cpp
            src/deformers/online.h
+           src/deformers/game_json.cpp
+           src/deformers/game_json.h
            src/deformers/profile.cpp
            src/deformers/profile.h
            src/deformers/fidelity_fx.cpp

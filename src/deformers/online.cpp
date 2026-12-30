@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <fstream>
@@ -15,7 +16,9 @@
 
 #include "common/assert.h"
 #include "common/path_util.h"
+#include "core/net/guest_net.h"
 #include "deformers/game_code.h"
+#include "deformers/game_json.h"
 #include "deformers/online.h"
 #include "deformers/port_settings.h"
 
@@ -31,6 +34,9 @@ constexpr u32 ClientSharesWorld = 0x3efd7a; // and r14b, 8
 constexpr u32 HostGame = 0xe33410;
 constexpr u32 EnterLobby = 0x48f8a0;
 constexpr u32 SendJoinRequest = 0x61f3e0;
+constexpr u32 OpenLobby = 0x490f30;
+constexpr u32 SetJsonNumber = 0x339db0;
+constexpr u32 SymbolTable = 0xe142d0;
 
 using Id = std::array<u8, 16>;
 
@@ -117,7 +123,24 @@ static Address ParseAddress(const std::string& text) {
             static_cast<u16>(port << 8 | port >> 8)};
 }
 
-static void Enter(void* client, const Address& address) {
+/// A host in the same home answers at the second address, which has the same port.
+struct Host {
+    Address address;
+    u32 home_ip = 0;
+};
+
+/// Reads "address:port" and "address:port/address in the home of the host".
+static Host ParseHost(const std::string& text) {
+    Host host{.address = ParseAddress(text)};
+    const auto home = text.find('/');
+    host.home_ip = home == text.npos ? 0 : ParseAddress(text.substr(home + 1) + ":1").ip;
+    if (host.home_ip == 0) {
+        host.home_ip = host.address.ip;
+    }
+    return host;
+}
+
+static void Enter(void* client, const Host& host) {
     void* lobby = Client::Lobby(client);
     At<s32>(lobby, 0x118) = 0; // not a local match, that would only let players of this copy in
     At<s32>(lobby, 0x140) = 0; // not the host
@@ -127,8 +150,38 @@ static void Enter(void* client, const Address& address) {
     const u64 lobby_id = 1;
     GameFunction<void PS4_SYSV_ABI(void*, const u32*, const u32*, const u16*, u64, const void*,
                                    const void*, const void*)>(EnterLobby)(
-        client, &address.ip, &address.ip, &address.port, lobby_id, NoGroup.data(), nullptr,
-        nullptr);
+        client, &host.home_ip, &host.address.ip, &host.address.port, lobby_id, NoGroup.data(),
+        nullptr, nullptr);
+}
+
+/// Number that the game uses in place of a (lower case) name.
+static u64 Symbol(std::string_view name) {
+    const auto* table = &At<u64>(game_image, SymbolTable);
+    u64 symbol = ~0ull;
+    for (const char c : name) {
+        symbol = symbol << 8 ^ static_cast<u64>(c) ^ table[symbol >> 56];
+    }
+    return symbol;
+}
+
+/// Does what choosing "Local play" in the menu does.
+static void OpenOwnLobby(void* client) {
+    static constexpr auto Match = R"({
+        "ownername": "", "script": "", "findplatform": -1, "platform": -1, "findgametype": -1,
+        "no_lobby": false, "no_secondary": false, "no_chooser": false, "no_rounds": false,
+        "no_tribs": false, "no_powers": false, "servers": { "region": "" },
+        "options": { "disasters": true, "closedlobby": true },
+        "develop": { "dmode": false, "cloud": false }
+    })";
+    void* settings = static_cast<u8*>(client) + 0x618;
+    if (!ReadGameJson(game_image, settings, Match)) {
+        Note("The settings of the match can't be read");
+        return;
+    }
+    // Numbers this large would be rounded in the text.
+    GameFunction<void PS4_SYSV_ABI(void*, const char*, u64)>(SetJsonNumber)(settings, "gametype",
+                                                                            Symbol("deathmatch"));
+    GameFunction<void PS4_SYSV_ABI(void*, u32)>(OpenLobby)(client, 1);
 }
 
 /// The matchmaker would have given every player an identity.
@@ -172,6 +225,50 @@ static void NamePlayers() {
     }
 }
 
+static std::atomic<s32> lobby_socket{-1};
+
+void SetOnlineSocket(s32 socket) {
+    lobby_socket = socket;
+}
+
+bool IsStrayPacket(s32 socket, const void* data, s64 size) {
+    if (socket != lobby_socket) {
+        return false;
+    }
+    if (size < 8) {
+        return true;
+    }
+    u32 header;
+    std::memcpy(&header, data, sizeof(header));
+    constexpr u32 Batched = 2; // these have a longer header
+    return (header & Batched) != 0 && size < 12;
+}
+
+/// Most routers only let packets in from addresses that something has been sent to. The launcher
+/// writes down the addresses of friends that want to join.
+static void GreetGuests() {
+    static double next = 0.0;
+    if (Seconds() < next || lobby_socket < 0) {
+        return;
+    }
+    next = Seconds() + 1.0;
+    std::ifstream file{Common::FS::GetUserPath(Common::FS::PathType::UserDir) / "guests.txt"};
+    std::string line;
+    for (size_t i = 0; i < 16 && std::getline(file, line); ++i) {
+        const auto address = ParseAddress(line);
+        if (address.port == 0) {
+            continue;
+        }
+        sockaddr_in to{};
+        to.sin_family = AF_INET;
+        to.sin_port = address.port;
+        to.sin_addr.s_addr = address.ip;
+        const char nothing = 0;
+        Core::Net::SocketSendTo(lobby_socket, &nothing, 1, 0, true,
+                                reinterpret_cast<const sockaddr*>(&to), sizeof(to));
+    }
+}
+
 /// The players of this copy look at a world of their own.
 static void HideHostWorld() {
     void* game = At<void*>(game_image, HostGame);
@@ -186,6 +283,8 @@ static void PS4_SYSV_ABI OnUpdateClient(void* client) {
     static s32 last_state = -1;
     static s32 last_connection = -1;
     static bool has_asked = false;
+    static bool has_entered = false;
+    static bool has_opened = false;
     static double state_time = 0.0;
 
     NamePlayers();
@@ -204,18 +303,27 @@ static void PS4_SYSV_ABI OnUpdateClient(void* client) {
         last_connection = connection;
         Note("Connection {}", connection);
     }
+    has_entered |= connection >= static_cast<s32>(Connection::Entered) && connection <= 3;
 
-    static const Address host = ParseAddress(Settings().online_join);
-    if (host.port != 0) {
-        if (state == ClientState::Menu && Seconds() - state_time > 5.0) {
+    static const Host host = ParseHost(Settings().online_join);
+    if (host.address.port != 0) {
+        // The host may not be ready yet. Whoever has been there and left wants to stay away.
+        if (state == ClientState::Menu && !has_entered && Seconds() - state_time > 3.0) {
             state_time = Seconds();
             has_asked = false;
             Note("Entering {}", Settings().online_join);
             Enter(client, host);
-        } else if (!has_asked && connection == s32(Connection::Connected)) {
+        } else if (!has_asked && connection == static_cast<s32>(Connection::Connected)) {
             has_asked = true;
             AskHost(client);
         }
+    } else if (Settings().online_host) {
+        if (state == ClientState::Menu && !has_opened && Seconds() - state_time > 2.0) {
+            has_opened = true;
+            Note("Opening the lobby");
+            OpenOwnLobby(client);
+        }
+        GreetGuests();
     }
     GameFunction<void PS4_SYSV_ABI(void*)>(UpdateClient)(client);
 }
@@ -240,6 +348,7 @@ void ConnectOnline(u8* image) {
         return;
     }
     game_image = image;
+    Note("Image at {}", fmt::ptr(image));
     ASSERT(image[UpdateClientCall] == 0xe8 && image[AskMatchmakerCall] == 0xe8);
     constexpr std::array<u8, 6> IsTrue{0x83, 0xf8, 0x05, 0x0f, 0x94, 0xc1};
     constexpr std::array<u8, 6> Yes{0xb1, 1, 0x90, 0x90, 0x90, 0x90}; // mov cl, 1

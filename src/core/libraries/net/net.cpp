@@ -678,6 +678,7 @@ s32 PS4_SYSV_ABI sceNetBind(OrbisNetId s, const OrbisNetSockaddr* addr, u32 addr
         if (ip->sin_port != 0 &&
             Core::Net::SocketBind(s, reinterpret_cast<sockaddr*>(&host), host_len).error ==
                 Error::Ok) {
+            Deformers::SetOnlineSocket(s);
             return 0;
         }
         ip->sin_port = 0;
@@ -2029,7 +2030,14 @@ static s32 sceNetRecvfromImpl(OrbisNetId s, void* buf, u64 len, s32 flags, Orbis
 
 s32 PS4_SYSV_ABI sceNetRecvfrom(OrbisNetId s, void* buf, u64 len, s32 flags, OrbisNetSockaddr* addr,
                                 u32* paddrlen) {
-    const s32 r = sceNetRecvfromImpl(s, buf, len, flags, addr, paddrlen);
+    const u32 addr_space = paddrlen != nullptr ? *paddrlen : 0;
+    s32 r = sceNetRecvfromImpl(s, buf, len, flags, addr, paddrlen);
+    while (r >= 0 && Deformers::IsStrayPacket(s, buf, r)) {
+        if (paddrlen != nullptr) {
+            *paddrlen = addr_space;
+        }
+        r = sceNetRecvfromImpl(s, buf, len, flags, addr, paddrlen);
+    }
     if (r > 0) {
         CountTraffic(s, false, r);
         if (addr != nullptr && paddrlen != nullptr) {
