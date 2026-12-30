@@ -46,7 +46,7 @@ The game's original x86-64 code runs directly on your processor. The PS4 system 
 
 ## Status
 
-Playable from the menu to the end of a match. On the one PC it was made on (Ryzen 5 5600X, RTX 3070, Windows 11) a test match ran at about 150 fps on average in 2560x1440 with DLSS.
+Playable from the menu to the end of a match. On the one PC it was made on (Ryzen 5 5600X, RTX 3070, Windows 11) a test match ran at about 150 fps on average in 2560x1440.
 
 Not tested enough yet, so reports are very welcome:
 
