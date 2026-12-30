@@ -2,6 +2,16 @@
 
 All versions are on the [releases page](https://github.com/zAhmaDz/REform/releases).
 
+## 1.2.1 (2026-12-31)
+
+**Fixed**
+
+- The menu and the blob disappeared in the workshop, and nothing worked anymore. Everything unlocked also showed two forms that were never finished, a werewolf and a dragon. The game has no files for them, and its scripts stopped when one was selected. They are no longer on the list.
+
+**Changed**
+
+- Three players in split screen: the view of the third player is as wide as the screen, without black areas next to it.
+
 ## 1.2 (2026-12-31)
 
 **New**
