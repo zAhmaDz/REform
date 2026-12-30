@@ -1473,12 +1473,14 @@ target_include_directories(shadps4 PRIVATE "${SHADNET_PROTO_OUT}")
 target_include_directories(shadps4 SYSTEM PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/externals/ffx-api")
 
-# NVIDIA's DLSS SDK is not free software and not part of this repository.
+# DLSS is in a library of its own, the program contains nothing of NVIDIA. The SDK is not free
+# software and not part of this repository.
+target_include_directories(shadps4 PRIVATE dlss_bridge)
 set(DLSS_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../deps/dlss" CACHE PATH "Folder of the DLSS SDK")
 if (WIN32 AND EXISTS "${DLSS_SDK_DIR}/lib/nvsdk_ngx_d.lib")
-    target_compile_definitions(shadps4 PRIVATE DEFORMERS_DLSS)
-    target_include_directories(shadps4 SYSTEM PRIVATE "${DLSS_SDK_DIR}/include")
-    target_link_libraries(shadps4 PRIVATE "${DLSS_SDK_DIR}/lib/nvsdk_ngx_d.lib")
+    add_library(reform_dlss SHARED dlss_bridge/reform_dlss.cpp dlss_bridge/reform_dlss.h)
+    target_include_directories(reform_dlss SYSTEM PRIVATE "${DLSS_SDK_DIR}/include")
+    target_link_libraries(reform_dlss PRIVATE Vulkan::Headers "${DLSS_SDK_DIR}/lib/nvsdk_ngx_d.lib")
 endif()
 
 if (${CMAKE_SYSTEM_NAME} STREQUAL "FreeBSD")

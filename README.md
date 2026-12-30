@@ -19,7 +19,7 @@ Discord: `xxahmad_gamesxx` · GitHub: [zAhmaDz](https://github.com/zAhmaDz) · T
 </div>
 
 > [!IMPORTANT]
-> **No game files are included here or in the downloads.** You need your own copy of Deformers for PS4 and its 1.05 update. This is a fan project and is not affiliated with Ready at Dawn or Sony.
+> **The download has everything except the game.** No game files are included here or there. You need your own copy of Deformers for PS4 and its 1.05 update. This is a fan project and is not affiliated with Ready at Dawn or Sony.
 
 | | |
 |---|---|
@@ -37,8 +37,8 @@ The game's original x86-64 code runs directly on your processor. The PS4 system 
 
 - **Launcher** with setup, graphics, controls, outfits and friends in one place
 - **Any resolution up to 4K** and an unlocked frame rate
+- **NVIDIA DLSS** upscaling on GeForce RTX cards
 - **AMD FSR** upscaling and frame generation, on any graphics card
-- **NVIDIA DLSS** upscaling, [if you build it yourself](docs/BUILDING.md#nvidia-dlss)
 - **Mouse and keyboard** with keys you can change, and gamepads with Xbox button pictures
 - **Split screen** for up to four players on one PC
 - **Online with friends**, hosted by one of you: no server and no account
@@ -117,6 +117,7 @@ Turn on **Detailed log** on the Game page of the launcher, make it happen again,
 | [`launcher`](launcher) | The launcher (C#, WPF): settings, friends, outfits, unpacking |
 | [`src/deformers`](src/deformers) | Everything made for this game: upscalers, frame generation, online, input, outfits |
 | [`src`](src) | The PS4 runtime and the Vulkan renderer, from shadPS4 with changes |
+| [`dlss_bridge`](dlss_bridge) | A small library of its own that talks to NVIDIA DLSS (MIT licence) |
 | [`docs`](docs) | How to build, and pictures |
 | `documents`, `externals`, `tests` | From shadPS4 |
 
@@ -127,6 +128,7 @@ The first commit is shadPS4 0.22.0 as it was. Everything after it is this port.
 - **Deformers** was made by [Ready at Dawn](https://www.readyatdawn.com/). The game, its name and its art belong to their owners. The pictures above show the game running from an own copy.
 - **[shadPS4](https://github.com/shadps4-emu/shadPS4)** and its contributors made the runtime this is built on. Problems with this port are not theirs, please don't report them there.
 - **FidelityFX** by AMD (MIT licence).
+- **NVIDIA DLSS**: the download has NVIDIA's unmodified `nvngx_dlss.dll` under NVIDIA's own licence, see `licenses/NVIDIA-DLSS.txt` in it. It is not under the GPL and is not part of this repository. NVIDIA, GeForce RTX and DLSS are trademarks of NVIDIA Corporation.
 - The port was written with the help of AI: Claude, by Anthropic.
 
 REform is free software under the [GPL-2.0-or-later](LICENSE), like shadPS4. Libraries keep their own licences, see [`LICENSES`](LICENSES).

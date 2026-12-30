@@ -12,6 +12,7 @@
 #include "deformers/port_settings.h"
 #include "deformers/command_thread.h"
 #include "deformers/upscaler.h"
+#include "reform_dlss.h"
 #include "video_core/host_shaders/motion_pixels_comp.h"
 #include "video_core/host_shaders/upscale_motion_comp.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
@@ -21,10 +22,8 @@
 #include "video_core/texture_cache/texture_cache.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 
-#ifdef DEFORMERS_DLSS
+#ifdef _WIN32
 #include <windows.h>
-#include <nvsdk_ngx_helpers_vk.h>
-#include <nvsdk_ngx_vk.h>
 #endif
 
 namespace Deformers {
@@ -59,33 +58,40 @@ bool IsFsr() {
     return Settings().upscaler == "fsr";
 }
 
-#ifdef DEFORMERS_DLSS
-constexpr const char* ProjectId = "6f0d2f1e-3b7c-4b0e-9c55-4a1d7be0d3a2";
+/// The functions of the optional library with DLSS, or null.
+const DlssFunctions* Dlss() {
+    static const DlssFunctions* const functions = [] {
+        const DlssFunctions* result = nullptr;
+#ifdef _WIN32
+        if (const HMODULE library = LoadLibraryW(L"reform_dlss.dll")) {
+            const auto get = reinterpret_cast<PfnGetDlssFunctions>(
+                GetProcAddress(library, "GetDlssFunctions"));
+            result = get ? get(DlssFunctions::Version) : nullptr;
+        }
+        if (!result) {
+            LOG_ERROR(Render_Vulkan, "reform_dlss.dll is missing or has another version");
+        }
+#endif
+        return result;
+    }();
+    return functions;
+}
 
-/// The description of this program that DLSS asks for.
-struct Description {
-    std::wstring folder = std::filesystem::path{Common::FS::GetUserPath(
-                              Common::FS::PathType::CacheDir)}.wstring();
+constexpr u32 DlssSuccess = 1;
+
+/// The folders that DLSS uses.
+struct Folders {
+    std::wstring data = std::filesystem::path{Common::FS::GetUserPath(
+                            Common::FS::PathType::CacheDir)}.wstring();
     std::wstring program = std::filesystem::absolute(std::filesystem::current_path()).wstring();
-    std::array<const wchar_t*, 1> paths{program.c_str()};
-    NVSDK_NGX_FeatureCommonInfo common{.PathListInfo{paths.data(), 1}};
-    NVSDK_NGX_FeatureDiscoveryInfo discovery{
-        .SDKVersion = NVSDK_NGX_Version_API,
-        .FeatureID = NVSDK_NGX_Feature_SuperSampling,
-        .Identifier{
-            .IdentifierType = NVSDK_NGX_Application_Identifier_Type_Project_Id,
-            .v{.ProjectDesc{ProjectId, NVSDK_NGX_ENGINE_TYPE_CUSTOM, "1.0"}},
-        },
-        .ApplicationDataPath = folder.c_str(),
-        .FeatureInfo = &common,
-    };
+    DlssFolders value{data.c_str(), program.c_str()};
 };
 
-std::vector<std::string> ExtensionNames(NVSDK_NGX_Result result, u32 count,
+std::vector<std::string> ExtensionNames(u32 result, u32 count,
                                         const VkExtensionProperties* properties) {
     std::vector<std::string> names;
-    if (NVSDK_NGX_FAILED(result)) {
-        LOG_ERROR(Render_Vulkan, "DLSS is not supported: {:#x}", u32(result));
+    if (result != DlssSuccess) {
+        LOG_ERROR(Render_Vulkan, "DLSS is not supported: {:#x}", result);
         return names;
     }
     for (const auto& extension : std::span{properties, count}) {
@@ -94,20 +100,21 @@ std::vector<std::string> ExtensionNames(NVSDK_NGX_Result result, u32 count,
     return names;
 }
 
-NVSDK_NGX_Resource_VK Resource(VideoCore::Image& image, bool is_output) {
+DlssImage Resource(VideoCore::Image& image, bool is_output) {
     VideoCore::ImageViewInfo view_info;
     view_info.format = image.info.pixel_format;
     view_info.is_storage = is_output;
-    const auto range = vk::ImageSubresourceRange{
-        image.info.props.is_depth ? vk::ImageAspectFlagBits::eDepth
-                                  : vk::ImageAspectFlagBits::eColor,
-        0, 1, 0, 1};
-    return NVSDK_NGX_Create_ImageView_Resource_VK(
-        *image.FindView(view_info).image_view, image.GetImage(), range,
-        static_cast<VkFormat>(image.info.pixel_format), image.info.size.width,
-        image.info.size.height, is_output);
+    return {
+        .view = *image.FindView(view_info).image_view,
+        .image = image.GetImage(),
+        .range = vk::ImageSubresourceRange{image.info.props.is_depth
+                                               ? vk::ImageAspectFlagBits::eDepth
+                                               : vk::ImageAspectFlagBits::eColor,
+                                           0, 1, 0, 1},
+        .format = static_cast<VkFormat>(image.info.pixel_format),
+        .size{image.info.size.width, image.info.size.height},
+    };
 }
-#endif
 
 } // namespace
 
@@ -121,56 +128,45 @@ struct Upscaler::View {
     bool is_new = true;
     std::chrono::steady_clock::time_point last_time = std::chrono::steady_clock::now();
     ffxContext fsr = nullptr;
-#ifdef DEFORMERS_DLSS
-    NVSDK_NGX_Parameter* parameters = nullptr;
-    NVSDK_NGX_Handle* handle = nullptr;
-#endif
+    DlssView* dlss = nullptr;
 
     ~View() {
         if (fsr) {
             FidelityFx::Get()->DestroyContext(&fsr, nullptr);
         }
-#ifdef DEFORMERS_DLSS
-        if (handle) {
-            NVSDK_NGX_VULKAN_ReleaseFeature(handle);
+        if (dlss) {
+            Dlss()->DestroyView(dlss);
         }
-        if (parameters) {
-            NVSDK_NGX_VULKAN_DestroyParameters(parameters);
-        }
-#endif
     }
 };
 
 std::vector<std::string> Upscaler::InstanceExtensions() {
-#ifdef DEFORMERS_DLSS
-    if (Settings().upscaler == "dlss") {
-        // The overlay of RivaTuner crashes when the extensions of DLSS are used. This is its
-        // documented switch, and only affects this program.
-        SetEnvironmentVariableA("DISABLE_RTSS_LAYER", "1");
-        const Description description;
-        u32 count = 0;
-        VkExtensionProperties* properties = nullptr;
-        const auto result = NVSDK_NGX_VULKAN_GetFeatureInstanceExtensionRequirements(
-            &description.discovery, &count, &properties);
-        return ExtensionNames(result, count, properties);
+    if (Settings().upscaler != "dlss" || !Dlss()) {
+        return {};
     }
+#ifdef _WIN32
+    // The overlay of RivaTuner crashes when the extensions of DLSS are used. This is its documented
+    // switch, and only affects this program.
+    SetEnvironmentVariableA("DISABLE_RTSS_LAYER", "1");
 #endif
-    return {};
+    const Folders folders;
+    u32 count = 0;
+    VkExtensionProperties* properties = nullptr;
+    const u32 result = Dlss()->InstanceExtensions(&folders.value, &count, &properties);
+    return ExtensionNames(result, count, properties);
 }
 
 std::vector<std::string> Upscaler::DeviceExtensions(vk::Instance instance,
                                                     vk::PhysicalDevice physical_device) {
-#ifdef DEFORMERS_DLSS
-    if (Settings().upscaler == "dlss") {
-        const Description description;
-        u32 count = 0;
-        VkExtensionProperties* properties = nullptr;
-        const auto result = NVSDK_NGX_VULKAN_GetFeatureDeviceExtensionRequirements(
-            instance, physical_device, &description.discovery, &count, &properties);
-        return ExtensionNames(result, count, properties);
+    if (Settings().upscaler != "dlss" || !Dlss()) {
+        return {};
     }
-#endif
-    return {};
+    const Folders folders;
+    u32 count = 0;
+    VkExtensionProperties* properties = nullptr;
+    const u32 result = Dlss()->DeviceExtensions(&folders.value, instance, physical_device, &count,
+                                                &properties);
+    return ExtensionNames(result, count, properties);
 }
 
 Upscaler::Upscaler(const Vulkan::Instance& instance_, Vulkan::Scheduler& scheduler_,
@@ -180,14 +176,7 @@ Upscaler::Upscaler(const Vulkan::Instance& instance_, Vulkan::Scheduler& schedul
       scratch_depth{instance.GetDevice(), instance.GetAllocator()},
       motion_pixels{instance.GetDevice(), instance.GetAllocator()} {
     target_size = vk::Extent2D{Settings().render_width, Settings().render_height};
-    if (IsFsr()) {
-        ready = FidelityFx::Get() != nullptr;
-    }
-#ifdef DEFORMERS_DLSS
-    if (!IsFsr()) {
-        ready = StartDlss();
-    }
-#endif
+    ready = IsFsr() ? FidelityFx::Get() != nullptr : StartDlss();
     if (!ready) {
         DisableUpscaler();
         return;
@@ -245,35 +234,27 @@ Upscaler::Upscaler(const Vulkan::Instance& instance_, Vulkan::Scheduler& schedul
     }
 }
 
-#ifdef DEFORMERS_DLSS
 bool Upscaler::StartDlss() {
-    const Description description;
-    const auto result = NVSDK_NGX_VULKAN_Init_with_ProjectID(
-        ProjectId, NVSDK_NGX_ENGINE_TYPE_CUSTOM, "1.0", description.folder.c_str(),
-        instance.GetInstance(), instance.GetPhysicalDevice(), instance.GetDevice(),
+    if (!Dlss()) {
+        return false;
+    }
+    const Folders folders;
+    bool available = false;
+    const u32 result = Dlss()->Start(
+        &folders.value, instance.GetInstance(), instance.GetPhysicalDevice(), instance.GetDevice(),
         VULKAN_HPP_DEFAULT_DISPATCHER.vkGetInstanceProcAddr,
-        VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceProcAddr, &description.common);
-    NVSDK_NGX_Parameter* capabilities = nullptr;
-    int available = 0;
-    if (NVSDK_NGX_SUCCEED(result) &&
-        NVSDK_NGX_SUCCEED(NVSDK_NGX_VULKAN_GetCapabilityParameters(&capabilities))) {
-        capabilities->Get(NVSDK_NGX_Parameter_SuperSampling_Available, &available);
-        NVSDK_NGX_VULKAN_DestroyParameters(capabilities);
-    }
+        VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceProcAddr, &available);
     if (!available) {
-        LOG_ERROR(Render_Vulkan, "DLSS is not available: {:#x}", u32(result));
+        LOG_ERROR(Render_Vulkan, "DLSS is not available: {:#x}", result);
     }
-    return available != 0;
+    return available;
 }
-#endif
 
 Upscaler::~Upscaler() {
     views.clear();
-#ifdef DEFORMERS_DLSS
-    if (!IsFsr()) {
-        NVSDK_NGX_VULKAN_Shutdown1(instance.GetDevice());
+    if (!IsFsr() && Dlss()) {
+        Dlss()->Stop(instance.GetDevice());
     }
-#endif
 }
 
 bool Upscaler::AdjustEffectViewport(vk::Viewport& viewport, vk::Rect2D& scissor,
@@ -543,77 +524,47 @@ void Upscaler::SetViewConstants(VAddr view_constants) {
     SetViewSize(view_constants, finished_output, std::exchange(first_frame_size, vk::Extent2D{}));
 }
 
-bool Upscaler::CreateDlss([[maybe_unused]] View& view) {
-#ifdef DEFORMERS_DLSS
-    if (NVSDK_NGX_FAILED(NVSDK_NGX_VULKAN_AllocateParameters(&view.parameters))) {
-        return false;
-    }
-    // The newer models are made for RTX 40 cards and take twice as long on the ones before.
-    for (const char* preset : {NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA,
-                               NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality,
-                               NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced,
-                               NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance}) {
-        view.parameters->Set(preset, u32(NVSDK_NGX_DLSS_Hint_Render_Preset_K));
-    }
+bool Upscaler::CreateDlss(View& view) {
     const auto& mode = Settings().upscaler_mode;
-    NVSDK_NGX_DLSS_Create_Params create{
-        .Feature{
-            .InWidth = view.scene.width,
-            .InHeight = view.scene.height,
-            .InTargetWidth = view.output.width,
-            .InTargetHeight = view.output.height,
-            .InPerfQualityValue = mode == "native"        ? NVSDK_NGX_PerfQuality_Value_DLAA
-                                  : mode == "balanced"    ? NVSDK_NGX_PerfQuality_Value_Balanced
-                                  : mode == "performance" ? NVSDK_NGX_PerfQuality_Value_MaxPerf
-                                                          : NVSDK_NGX_PerfQuality_Value_MaxQuality,
-        },
-        .InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR |
-                                NVSDK_NGX_DLSS_Feature_Flags_MVLowRes |
-                                NVSDK_NGX_DLSS_Feature_Flags_AutoExposure,
-    };
     CommandThread::Drain();
-    const auto result =
-        NGX_VULKAN_CREATE_DLSS_EXT1(instance.GetDevice(), scheduler.CommandBuffer(), 1, 1,
-                                    &view.handle, view.parameters, &create);
-    if (NVSDK_NGX_FAILED(result)) {
-        LOG_ERROR(Render_Vulkan, "DLSS failed to start: {:#x}", u32(result));
+    const DlssViewInfo info{
+        .device = instance.GetDevice(),
+        .commands = scheduler.CommandBuffer(),
+        .scene = view.scene,
+        .output = view.output,
+        .mode = mode == "native"        ? DlssMode::Native
+                : mode == "balanced"    ? DlssMode::Balanced
+                : mode == "performance" ? DlssMode::Performance
+                                        : DlssMode::Quality,
+    };
+    const u32 result = Dlss()->CreateView(&info, &view.dlss);
+    if (result != DlssSuccess) {
+        LOG_ERROR(Render_Vulkan, "DLSS failed to start: {:#x}", result);
         return false;
     }
     return true;
-#else
-    return false;
-#endif
 }
 
-bool Upscaler::EvaluateDlss([[maybe_unused]] View& view, [[maybe_unused]] const SceneImages& images,
-                            [[maybe_unused]] VideoCore::Image& depth_image) {
-#ifdef DEFORMERS_DLSS
-    auto color = Resource(*images.color, false);
-    auto motion = Resource(*images.motion, false);
-    auto depth = Resource(depth_image, false);
-    auto result_image = Resource(*images.output, true);
-    NVSDK_NGX_VK_DLSS_Eval_Params eval{
-        .Feature{.pInColor = &color, .pInOutput = &result_image},
-        .pInDepth = &depth,
-        .pInMotionVectors = &motion,
-        .InJitterOffsetX = jitter_x,
-        .InJitterOffsetY = jitter_y,
-        .InRenderSubrectDimensions{scene_size.width, scene_size.height},
-        .InReset = view.is_new || !images.has_history,
-        .InMVScaleX = -1024.0f,
-        .InMVScaleY = -1024.0f,
+bool Upscaler::EvaluateDlss(View& view, const SceneImages& images, VideoCore::Image& depth_image) {
+    DlssFrame dlss_frame{
+        .color = Resource(*images.color, false),
+        .motion = Resource(*images.motion, false),
+        .depth = Resource(depth_image, false),
+        .output = Resource(*images.output, true),
+        .scene = scene_size,
+        .jitter_x = jitter_x,
+        .jitter_y = jitter_y,
+        .motion_scale = -1024.0f,
+        .reset = view.is_new || !images.has_history,
     };
     CommandThread::Drain();
-    const auto result = NGX_VULKAN_EVALUATE_DLSS_EXT(scheduler.CommandBuffer(), view.handle,
-                                                     view.parameters, &eval);
-    if (NVSDK_NGX_FAILED(result)) {
-        LOG_ERROR(Render_Vulkan, "DLSS failed: {:#x}", u32(result));
+    dlss_frame.commands = scheduler.CommandBuffer();
+    const u32 result = Dlss()->Evaluate(view.dlss, &dlss_frame);
+    if (result != DlssSuccess) {
+        LOG_ERROR(Render_Vulkan, "DLSS failed: {:#x}", result);
         return false;
     }
     return true;
-#else
-    return false;
-#endif
 }
 
 bool Upscaler::CreateFsr(View& view) {

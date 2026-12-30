@@ -157,6 +157,7 @@ partial class Launcher {
 
     static string DlssMissing() {
         if (!File.Exists(Path.Combine(Root, "nvngx_dlss.dll"))) return "nvngx_dlss.dll is missing next to the launcher.";
+        if (!File.Exists(Path.Combine(Root, "reform_dlss.dll"))) return "reform_dlss.dll is missing next to the launcher.";
         for (uint i = 0; ; i++) {
             var device = new DisplayDevice(); device.Size = Marshal.SizeOf(typeof(DisplayDevice));
             if (!EnumDisplayDevicesW(null, i, ref device, 0)) return "Needs an NVIDIA GeForce RTX graphics card.";

@@ -88,9 +88,7 @@ public:
 private:
     struct View;
 
-#ifdef DEFORMERS_DLSS
     bool StartDlss();
-#endif
     bool CreateDlss(View& view);
     bool EvaluateDlss(View& view, const SceneImages& images, VideoCore::Image& depth_image);
     bool CreateFsr(View& view);

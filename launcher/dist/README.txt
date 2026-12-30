@@ -59,7 +59,8 @@ ABOUT
   game. The source code is at https://github.com/zAhmaDz/REform and the
   licences are in the "licenses" folder.
 
-  The download from GitHub has AMD FSR but not NVIDIA DLSS, because NVIDIA's
-  licence doesn't go together with the GPL. DLSS is there if you build the
-  port yourself. Don't share a copy with DLSS, or the "game" and "user"
-  folders.
+  NVIDIA DLSS (nvngx_dlss.dll) belongs to NVIDIA and is under its own licence,
+  licenses\NVIDIA-DLSS.txt. NVIDIA, GeForce RTX and DLSS are trademarks of
+  NVIDIA Corporation. FidelityFX (amd_fidelityfx_vk.dll) is by AMD.
+
+  You can share this port, but not the "game" and "user" folders.

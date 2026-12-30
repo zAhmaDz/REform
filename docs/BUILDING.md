@@ -43,8 +43,10 @@ Start the launcher, and press **SET UP** to unpack your own game packages.
 
 ## NVIDIA DLSS
 
-NVIDIA's SDK is not free software and its licence doesn't go together with the GPL. So it isn't in this repository or in the downloads, and **you may not pass on a program built with it**. For yourself:
+The program works without it. To have DLSS as well, build the small library in `dlss_bridge`:
 
 1. Get the [DLSS SDK](https://github.com/NVIDIA/DLSS) and put its headers in `include` and the static library `nvsdk_ngx_d.lib` in `lib` of one folder.
-2. Add `-DDLSS_SDK_DIR=C:/path/to/that/folder` to the `cmake` command above.
-3. Put `nvngx_dlss.dll` next to `Deformers.exe`.
+2. Add `-DDLSS_SDK_DIR=C:/path/to/that/folder` to the `cmake` command above, and run `ninja -C out reform_dlss`.
+3. Put `out\reform_dlss.dll` and NVIDIA's `nvngx_dlss.dll` next to `Deformers.exe`.
+
+NVIDIA's files are under NVIDIA's licence, not the GPL. Keep its text with them when you pass them on.

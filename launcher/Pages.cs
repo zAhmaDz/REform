@@ -203,7 +203,7 @@ partial class Launcher {
         link("Screenshots", "F12 takes one while you play.", () => OpenFolder(Path.Combine(UserFolder, "screenshots")));
         link("Game folder", "Everything of the port is in this one folder. Your outfits and settings are in user.", () => OpenFolder(Root));
         page.Children.Add(MadeBy());
-        page.Children.Add(Text("An unofficial fan project. Deformers was made by Ready at Dawn. This launcher contains no parts of the game, you need your own copy.", 12, false, true));
+        page.Children.Add(Text("An unofficial fan project. Deformers was made by Ready at Dawn. This launcher contains no parts of the game, you need your own copy. With NVIDIA DLSS and AMD FidelityFX. NVIDIA, GeForce RTX and DLSS are trademarks of NVIDIA Corporation.", 12, false, true));
     }
 
     /// Who made the port, and where to find them.
