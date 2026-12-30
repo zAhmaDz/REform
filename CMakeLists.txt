@@ -946,6 +946,8 @@ set(COMMON src/common/logging/classes.cpp
            src/deformers/fidelity_fx.h
            src/deformers/command_thread.cpp
            src/deformers/command_thread.h
+           src/deformers/reform.cpp
+           src/deformers/reform.h
            src/deformers/upscaler.cpp
            src/deformers/upscaler.h
            src/common/multi_level_page_table.h
@@ -1616,6 +1618,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/CMakeRC.cmake")
 cmrc_add_resource_library(embedded-resources
         ALIAS res::embedded
         NAMESPACE res
+        src/dist/logo/menu_logo.bc7
         src/resources/big_picture/controller.png
         src/resources/big_picture/experimental.png
         src/resources/big_picture/folder.png

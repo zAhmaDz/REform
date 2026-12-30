@@ -16,6 +16,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using Path = System.IO.Path;
@@ -78,7 +79,7 @@ partial class Launcher {
     }
 
     Border Card(UIElement inside, Thickness? padding = null) {
-        return new Border { Background = Look("Card"), CornerRadius = new CornerRadius(18), Padding = padding ?? new Thickness(22, 16, 22, 16), Margin = new Thickness(0, 0, 0, 14), Child = inside };
+        return new Border { Background = Look("Card"), BorderBrush = Look("Edge"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(18), Padding = padding ?? new Thickness(22, 16, 22, 16), Margin = new Thickness(0, 0, 0, 14), Child = inside };
     }
 
     static StackPanel Stack(params UIElement[] parts) { var p = new StackPanel(); foreach (var x in parts) p.Children.Add(x); return p; }
@@ -97,7 +98,7 @@ partial class Launcher {
     }
 
     void Header(string title, string hint) {
-        Find<TextBlock>("PageTitle").Text = title;
+        Find<TextBlock>("PageTitle").Text = title; Find<TextBlock>("PageTitle").Visibility = title == "" ? Visibility.Collapsed : Visibility.Visible;
         var h = Find<TextBlock>("PageHint"); h.Text = hint; h.Visibility = hint == "" ? Visibility.Collapsed : Visibility.Visible;
         Find<TextBlock>("PageTitle").Margin = new Thickness(0, 0, 0, hint == "" ? 14 : 0);
         page.Children.Clear(); refresh.Clear(); refreshOnline = null; Find<ScrollViewer>("Scroll").ScrollToTop();
@@ -220,13 +221,25 @@ partial class Launcher {
 
     // ---- Play ----
 
+    /// The picture at the top. The lower half of the artwork is left out, it has the old name in it.
+    FrameworkElement Hero() {
+        var art = Find<Image>("Art").Source; var hero = new Grid { Height = 268 };
+        hero.Children.Add(new Border { CornerRadius = new CornerRadius(22), Background = art == null ? Look("Violet") : new ImageBrush(art) { Viewbox = new Rect(0, 0, 1, 0.49), Stretch = Stretch.UniformToFill, AlignmentY = AlignmentY.Center } });
+        var shade = new LinearGradientBrush { StartPoint = new Point(0, 1), EndPoint = new Point(0.6, 0) };
+        shade.GradientStops.Add(new GradientStop(Color.FromArgb(0xF0, 0x1A, 0x0F, 0x33), 0)); shade.GradientStops.Add(new GradientStop(Color.FromArgb(0, 0x1A, 0x0F, 0x33), 1));
+        hero.Children.Add(new Border { CornerRadius = new CornerRadius(22), Background = shade, BorderBrush = Look("Edge"), BorderThickness = new Thickness(1) });
+        if (art == null) {
+            var family = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 24, 24) };
+            double[] sizes = { 60, 86, 128, 96, 70 }; for (int i = 0; i < 5; i++) family.Children.Add(new BlobView(sizes[i], "", false, i) { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(6, 0, 6, 0) });
+            hero.Children.Add(family);
+        }
+        var words = Stack(new TextBlock { Text = "Let's roll", FontFamily = new FontFamily("Segoe UI Black"), FontSize = 42 }, Text("Up to eight blobs, one island, no rules.", 15.5));
+        words.VerticalAlignment = VerticalAlignment.Bottom; words.HorizontalAlignment = HorizontalAlignment.Left; words.Margin = new Thickness(28, 0, 0, 22); hero.Children.Add(words);
+        hero.Margin = new Thickness(0, 0, 0, 14); return hero;
+    }
+
     void ShowPlay() {
-        Header("Let's roll", "Up to eight blobs, one island, no rules.");
-        var hero = new Grid { Height = 210, Margin = new Thickness(0, 0, 0, 14) };
-        var family = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom };
-        double[] sizes = { 78, 112, 168, 124, 92, 70 };
-        for (int i = 0; i < 6; i++) { family.Children.Add(new BlobView(sizes[i], "", false, i) { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(8, 0, 8, 0) }); }
-        hero.Children.Add(family); page.Children.Add(hero);
+        Header("", ""); page.Children.Add(Hero());
 
         var row = new UniformGrid { Rows = 1, Margin = new Thickness(-6, 0, -6, 14) };
         Action<string, string, string, Action> add = (icon, name, about, open) => {
@@ -479,8 +492,16 @@ partial class Launcher {
     void AddTab(string id, string icon, string name, Action show) {
         var tab = new RadioButton { Content = name, Tag = icon, GroupName = "Tabs", Style = (Style)window.FindResource("Tab") };
         AutomationProperties.SetName(tab, name);
-        tab.Checked += (s, e) => { shown = id; Find<Rectangle>("Shade").Opacity = id == "play" ? 0.86 : 0.97; if (id != "friends") online.StopSearch(); show(); };
+        tab.Checked += (s, e) => { bool moved = shown != id; shown = id; if (id != "friends") online.StopSearch(); show(); if (moved) Appear(); };
         tabs[id] = tab; Find<StackPanel>("Tabs").Children.Add(tab);
+    }
+
+    /// The new page slides in a little, unless Windows is set to show no animations.
+    void Appear() {
+        if (!SystemParameters.ClientAreaAnimation) return;
+        var slide = new TranslateTransform(); page.RenderTransform = slide; var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(14, 0, TimeSpan.FromSeconds(0.22)) { EasingFunction = ease });
+        page.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromSeconds(0.18)));
     }
 
     void Go(string id) {
@@ -524,7 +545,7 @@ partial class Launcher {
     void Run(string startPage) {
         window = (Window)XamlReader.Load(Resource("MainWindow.xaml"));
         page = Find<StackPanel>("Page");
-        var logo = Picture(Resource("deformers.png")); Find<Image>("Logo").Source = logo; window.Icon = logo;
+        Find<Image>("Logo").Source = Picture(Resource("logo.png")); window.Icon = Picture(Resource("deformers.png"));
         Outfits.LoadItems(Resource("items.txt")); ShowArt();
 
         var defaults = new Choice("", "window_mode", "borderless", "vsync", false, "show_fps", false, "volume", 100, "player_name", "Player", "detailed_log", false, "button_icons", "xbox", "keyboard_player", false, "upscaler", "off", "upscaler_mode", "quality", "frame_generation", "off", "unlock_everything", true, "open_router", true, "sofa_players", 1);
@@ -551,7 +572,7 @@ partial class Launcher {
             DwmSetWindowAttribute(handle, 20, ref dark, 4); DwmSetWindowAttribute(handle, 35, ref color, 4);
         };
         window.Closing += (s, e) => {
-            if (online.Hosting && game != null && MessageBox.Show(window, "Friends can't find your lobby anymore if you close the launcher. Close it?", "Deformers", MessageBoxButton.YesNo) != MessageBoxResult.Yes) { e.Cancel = true; return; }
+            if (online.Hosting && game != null && MessageBox.Show(window, "Friends can't find your lobby anymore if you close the launcher. Close it?", "REform", MessageBoxButton.YesNo) != MessageBoxResult.Yes) { e.Cancel = true; return; }
             if (unpacking != null) unpacking.Cancel();
             online.Dispose();
         };

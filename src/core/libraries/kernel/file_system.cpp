@@ -48,6 +48,7 @@
 #include "core/libraries/kernel/posix_error.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/net/net_kernel.h"
+#include "deformers/reform.h"
 #include "kernel.h"
 
 #ifdef _WIN32
@@ -745,6 +746,7 @@ s64 ReadFile(Core::FileSys::File* file, void* buf, u64 nbytes) {
         return bytes;
     }
     std::memcpy(buf, file_buf.data(), bytes);
+    Deformers::RenameWelcome(file->m_guest_name, {static_cast<char*>(buf), static_cast<size_t>(bytes)});
     read_ring[read_ring_pos.fetch_add(1) % read_ring.size()] = {
         buf, nbytes, bytes, file->Tell() - bytes, __rdtsc(), static_cast<u32>(GetCurrentThreadId())};
     return bytes;

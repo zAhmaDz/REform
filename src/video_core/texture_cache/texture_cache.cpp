@@ -11,6 +11,7 @@
 #include "common/hash.h"
 #include "core/emulator_settings.h"
 #include "core/kernel/kernel.h"
+#include "deformers/reform.h"
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/empty_memory.h"
@@ -1002,6 +1003,18 @@ void TextureCache::RefreshImage(Image& image) {
     }
 
     runtime.UploadImage(&image, buffer, image_copies);
+
+    if (const auto logo = Deformers::LogoFor(image.info); !logo.empty()) {
+        constexpr auto place = Deformers::MenuLogoPlace;
+        auto& stream_buffer = buffer_cache.GetStreamBuffer();
+        const vk::BufferImageCopy copy{
+            .bufferOffset = stream_buffer.Copy(logo.data(), logo.size(), 16),
+            .imageSubresource{image.aspect_mask, 0, 0, 1},
+            .imageOffset{s32(place.x), s32(place.y), 0},
+            .imageExtent{place.width, place.height, 1},
+        };
+        runtime.UploadImage(&image, &stream_buffer, {&copy, 1});
+    }
 }
 
 vk::Sampler TextureCache::GetSampler(const AmdGpu::Sampler& sharp,
