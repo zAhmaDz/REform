@@ -57,6 +57,7 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime
     memory->SetRasterizer(this);
     if (Deformers::Settings().UsesUpscaler()) {
         upscaler = std::make_unique<Deformers::Upscaler>(instance, scheduler, runtime);
+        frame_generator = upscaler->Generator();
     }
 
     scheduler.SetSubmitCallback([this](Vulkan::SubmitInfo& info) {
@@ -298,6 +299,15 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
         return;
     }
     TracePass(pipeline, false);
+    if (frame_generator) {
+        // Copies the finished scene to the picture that the menus and texts are drawn on.
+        constexpr u64 CopyScene = 0x7358d02a;
+        const auto* pixel_shader = pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
+        if (pixel_shader && pixel_shader->pgm_hash == CopyScene) {
+            frame_generator->SetPictureWithoutHud(
+                texture_cache.GetImage(image_bindings[0].image_id));
+        }
+    }
     const auto state = BeginRendering(pipeline);
 
     BindVertexBuffers(pipeline);

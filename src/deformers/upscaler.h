@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 #include "common/types.h"
+#include "deformers/frame_generator.h"
 #include "video_core/renderer_vulkan/vk_common.h"
 #include "video_core/texture_cache/image.h"
 
@@ -64,6 +65,11 @@ public:
     /// Returns false if the temporal filter of the game has to run.
     bool Upscale(const SceneImages& images);
 
+    /// Null if no frames are generated.
+    FrameGenerator* Generator() const {
+        return generator.get();
+    }
+
 private:
     struct View;
 
@@ -81,6 +87,7 @@ private:
     void RunMotionShader(vk::Pipeline pipeline, VideoCore::Image& motion,
                          vk::ImageView target_view, vk::Extent2D scene, vk::Extent2D output);
     void ConvertMotion(VideoCore::Image& motion);
+    FfxApiResource MotionPixels(const VideoCore::Image& motion) const;
     void UpscaleMotion(VideoCore::Image& motion, vk::Extent2D scene, vk::Extent2D output);
     void UpscaleDepth(VideoCore::Image& depth, vk::Extent2D scene, vk::Extent2D output);
     void PrepareScratch(VideoCore::UniqueImage& scratch, const VideoCore::Image& like);
@@ -89,6 +96,7 @@ private:
     Vulkan::Scheduler& scheduler;
     Vulkan::Runtime& runtime;
     bool ready{};
+    std::unique_ptr<FrameGenerator> generator;
 
     std::vector<std::unique_ptr<View>> views;
     u64 evaluations{};

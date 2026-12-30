@@ -39,15 +39,19 @@ struct PortSettings {
     bool gpu_checkpoints = false;
     // Number of gamepads to simulate, to test split screen.
     u32 test_gamepads = 0;
+    // Screenshots consist of two frames and the generated one between them.
+    bool test_frame_generation = false;
     // F8 to F11 move the mouse right, left, up and down, to test the camera.
     bool test_mouse = false;
 
     bool msaa = true;
     bool temporal_aa = true;
-    // Draws the scene smaller and lets the graphics card create the full image: off or dlss.
+    // Draws the scene smaller and lets the graphics card create the full image: off, dlss or fsr.
     std::string upscaler = "off";
     // native, quality, balanced or performance
     std::string upscaler_mode = "quality";
+    // Shows another picture between two of the game: off or fsr. Needs an upscaler.
+    std::string frame_generation = "off";
     u32 shadow_resolution = 768;
     u32 cascade_resolution = 1536;
     float shadow_distance = 0.75f;
@@ -65,6 +69,9 @@ struct PortSettings {
 
     bool UsesUpscaler() const {
         return upscaler == "dlss" || upscaler == "fsr";
+    }
+    bool GeneratesFrames() const {
+        return UsesUpscaler() && frame_generation == "fsr";
     }
     /// Size of the scene as part of the rendering resolution, for the upscaler.
     float SceneScale() const;

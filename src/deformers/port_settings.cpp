@@ -73,12 +73,14 @@ PortSettings Load(bool allow_upscaler = true) {
     read("gpu_checkpoints", s.gpu_checkpoints);
     read("test_gamepads", s.test_gamepads);
     read("test_mouse", s.test_mouse);
+    read("test_frame_generation", s.test_frame_generation);
     read("keyboard_player", s.keyboard_player);
     read("msaa", s.msaa);
     read("temporal_aa", s.temporal_aa);
     read("upscaler", s.upscaler);
     read("unlock_everything", s.unlock_everything);
     read("upscaler_mode", s.upscaler_mode);
+    read("frame_generation", s.frame_generation);
     read("shadow_resolution", s.shadow_resolution);
     read("cascade_resolution", s.cascade_resolution);
     read("shadow_distance", s.shadow_distance);

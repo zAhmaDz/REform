@@ -32,6 +32,11 @@ public:
                         AmdGpu::Liverpool* liverpool);
     ~Rasterizer();
 
+    /// Null if no frames are generated.
+    [[nodiscard]] Deformers::FrameGenerator* GetFrameGenerator() const noexcept {
+        return frame_generator;
+    }
+
     [[nodiscard]] Scheduler& GetScheduler() noexcept {
         return scheduler;
     }
@@ -222,6 +227,7 @@ private:
     bool needs_barrier{};
 
     std::unique_ptr<Deformers::Upscaler> upscaler;
+    Deformers::FrameGenerator* frame_generator{};
 
     /// The rest of an image that was copied with its first part.
     struct {

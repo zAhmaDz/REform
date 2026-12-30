@@ -10,7 +10,7 @@ namespace Deformers {
 
 /// Records the time between shown frames and what delayed them, to measure how smooth the game is.
 /// Does nothing unless the "frame_log" setting is on.
-void LogFrame();
+void LogFrame(bool is_generated = false);
 
 /// The picture being drawn lacks objects, because this many shaders are still being compiled.
 void NoteMissingObjects(u32 num_pending);

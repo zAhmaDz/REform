@@ -239,8 +239,8 @@ void VideoOutDriver::Flip(const Request& req) {
     // Update HDR status before presenting.
     presenter->SetHDR(req.port->is_hdr);
 
-    // Present the frame.
-    presenter->Present(req.frame);
+    // Present the frame. The one of the game follows later if there is a picture before it.
+    presenter->Present(req.frame->generated ? req.frame->generated : req.frame);
 
     // Update flip status.
     auto* port = req.port;
@@ -345,7 +345,10 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
     const std::chrono::nanoseconds vblank_period(1000000000 /
                                                  EmulatorSettings.GetVblankFrequency());
     const u32 fps_limit = Deformers::Settings().fps_limit;
-    const std::chrono::nanoseconds frame_period(fps_limit == 0 ? 0 : 1000000000 / fps_limit);
+    // The limit counts all pictures that are shown.
+    const u32 pictures_per_frame = Deformers::Settings().GeneratesFrames() ? 2 : 1;
+    const std::chrono::nanoseconds frame_period(
+        fps_limit == 0 ? 0 : pictures_per_frame * 1000000000ull / fps_limit);
 
     Common::SetCurrentThreadName("shadPS4:PresentThread");
     Common::SetCurrentThreadRealtime(vblank_period);
@@ -379,16 +382,45 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
     auto next_vblank = Clock::now() + vblank_period;
     auto next_frame = Clock::now();
     auto last_present = Clock::now();
+
+    // A frame that waits for its turn after a generated picture.
+    Vulkan::Frame* delayed_frame{};
+    auto delayed_time = Clock::now();
+    auto last_drawn = Clock::now();
+    std::chrono::duration<double> drawing_period{};
+    const auto show_delayed_frame = [&] {
+        presenter->Present(std::exchange(delayed_frame, nullptr));
+        last_present = Clock::now();
+        Deformers::LogFrame();
+        FRAME_END;
+    };
+
     while (!token.stop_requested()) {
         Request request{};
         {
+            // Waiting for a condition may take a bit longer than wanted.
+            const auto wake_up =
+                delayed_frame ? std::min(next_vblank, delayed_time - std::chrono::microseconds{1500})
+                              : next_vblank;
             std::unique_lock lock{mutex};
-            request_cv.wait_until(lock, next_vblank, [this] {
+            request_cv.wait_until(lock, wake_up, [this] {
                 return !requests.empty() && !DebugState.IsGuestThreadsPaused();
             });
             if (!requests.empty() && !DebugState.IsGuestThreadsPaused()) {
                 request = requests.front();
                 requests.pop();
+            }
+        }
+
+        if (delayed_frame) {
+            // Doesn't wait if the next frame is already there.
+            const auto wait = delayed_time - Clock::now();
+            if (request || wait < std::chrono::milliseconds{2}) {
+                if (!request && wait.count() > 0) {
+                    Common::AccurateSleep(
+                        std::chrono::duration_cast<std::chrono::nanoseconds>(wait), nullptr, false);
+                }
+                show_delayed_frame();
             }
         }
 
@@ -399,10 +431,27 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
             }
             // Keeps the pace after a slightly late frame, but doesn't rush after a long one.
             next_frame = std::max(next_frame + frame_period, Clock::now());
+            const bool is_generated = request.frame->generated != nullptr;
+            if (is_generated) {
+                // Show the pictures evenly, by the time that the last frames took.
+                presenter->WaitUntilDrawn(request.frame);
+                const auto now = Clock::now();
+                const std::chrono::duration<double> period = now - last_drawn;
+                last_drawn = now;
+                drawing_period = drawing_period.count() == 0.0
+                                     ? period
+                                     : drawing_period * 0.8 + std::min(period, drawing_period * 2) * 0.2;
+                drawing_period = std::min(drawing_period, std::chrono::duration<double>{0.05});
+                delayed_frame = request.frame;
+                delayed_time =
+                    now + std::chrono::duration_cast<Clock::duration>(drawing_period / 2);
+            }
             Flip(request);
             last_present = Clock::now();
-            Deformers::LogFrame();
-            FRAME_END;
+            Deformers::LogFrame(is_generated);
+            if (!is_generated) {
+                FRAME_END;
+            }
         } else if (Clock::now() - last_present > std::chrono::milliseconds{16}) {
             last_present = Clock::now();
             if (DebugState.IsGuestThreadsPaused()) {

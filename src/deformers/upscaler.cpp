@@ -31,19 +31,6 @@ namespace {
 
 constexpr vk::Format MotionPixelsFormat = vk::Format::eR16G16Sfloat;
 
-/// The start of the view constants of the game. Its vectors are rows.
-struct Camera {
-    std::array<float, 4> position;
-    std::array<float, 4> left;
-    std::array<float, 4> up;
-    std::array<float, 4> forward;
-    std::array<std::array<float, 4>, 4> projection;
-    std::array<float, 0x280 / 4> other_matrices;
-    float near_plane;
-    float far_plane;
-};
-static_assert(offsetof(Camera, near_plane) == 0x300);
-
 constexpr vk::ImageSubresourceRange ColorRange{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
 
 /// A sequence of positions that covers a pixel evenly.
@@ -55,6 +42,15 @@ float Halton(u32 index, u32 base) {
         result += fraction * (index % base);
     }
     return result;
+}
+
+vk::Extent2D SizeOf(const VideoCore::Image& image) {
+    return {image.info.size.width, image.info.size.height};
+}
+
+FfxApiResource DepthResource(VideoCore::Image& depth) {
+    return FidelityFx::Resource(depth.GetImage(), depth.info.pixel_format, SizeOf(depth),
+                                FFX_API_RESOURCE_STATE_COMPUTE_READ, true);
 }
 
 bool IsFsr() {
@@ -239,6 +235,10 @@ Upscaler::Upscaler(const Vulkan::Instance& instance_, Vulkan::Scheduler& schedul
     };
     motion_pipeline = create_pipeline(UPSCALE_MOTION_COMP);
     pixels_pipeline = create_pipeline(MOTION_PIXELS_COMP);
+
+    if (Settings().GeneratesFrames() && FidelityFx::Get()) {
+        generator = std::make_unique<FrameGenerator>(instance, scheduler, runtime);
+    }
 }
 
 #ifdef DEFORMERS_DLSS
@@ -374,10 +374,17 @@ bool Upscaler::Upscale(const SceneImages& images) {
     if (!ready || depths.empty() || scene_size.width == 0) {
         return false;
     }
-    // Find out which part of the image belongs to the view. It is a half in split screen.
+    // Find out which part of the image belongs to the view. It is a half in split screen, and
+    // about a third for the replay in the corner. The game rounds the size of the scene down.
     const float scale = Settings().SceneScale();
     const auto find_size = [scale](u32 scene, u32 size) {
-        return std::lround(scene / scale) * 4 < size * 3 ? size / 2 : size;
+        const u32 view_size = static_cast<u32>((scene + 0.99f) / scale);
+        for (const u32 usual_size : {size, size / 2}) {
+            if (std::abs(static_cast<s32>(view_size - usual_size)) <= 3) {
+                return usual_size;
+            }
+        }
+        return std::min(view_size, size);
     };
     const vk::Extent2D output{find_size(scene_size.width, full.width),
                               find_size(scene_size.height, full.height)};
@@ -397,6 +404,21 @@ bool Upscaler::Upscale(const SceneImages& images) {
     runtime.Transit(images.output, vk::ImageLayout::eGeneral, Compute,
                     vk::AccessFlagBits2::eShaderWrite);
     runtime.FlushBarriers();
+
+    const bool needs_pixels = IsFsr() || generator;
+    if (needs_pixels) {
+        ConvertMotion(*images.motion);
+    }
+    if (generator) {
+        generator->AddScene({
+            .depth = DepthResource(*depths.front()),
+            .motion = MotionPixels(*images.motion),
+            .size = scene_size,
+            .jitter{jitter_x, jitter_y},
+            .camera = reinterpret_cast<const Camera*>(images.view_constants),
+            .has_history = images.has_history,
+        });
+    }
 
     if (!(IsFsr() ? EvaluateFsr(*view, images, *depths.front())
                   : EvaluateDlss(*view, images, *depths.front()))) {
@@ -512,30 +534,21 @@ bool Upscaler::CreateFsr(View& view) {
 }
 
 bool Upscaler::EvaluateFsr(View& view, const SceneImages& images, VideoCore::Image& depth_image) {
-    ConvertMotion(*images.motion);
-
     const auto now = std::chrono::steady_clock::now();
     const std::chrono::duration<float, std::milli> frame_time = now - view.last_time;
     view.last_time = now;
 
-    const auto size = [](const VideoCore::Image& image) {
-        return vk::Extent2D{image.info.size.width, image.info.size.height};
-    };
     ffxDispatchDescUpscale dispatch{};
     dispatch.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
     dispatch.commandList = static_cast<VkCommandBuffer>(scheduler.CommandBuffer());
     dispatch.color =
         FidelityFx::Resource(images.color->GetImage(), images.color->info.pixel_format,
-                             size(*images.color), FFX_API_RESOURCE_STATE_COMPUTE_READ);
-    dispatch.depth =
-        FidelityFx::Resource(depth_image.GetImage(), depth_image.info.pixel_format,
-                             size(depth_image), FFX_API_RESOURCE_STATE_COMPUTE_READ, true);
-    dispatch.motionVectors =
-        FidelityFx::Resource(motion_pixels.image, MotionPixelsFormat, size(*images.motion),
-                             FFX_API_RESOURCE_STATE_COMPUTE_READ);
+                             SizeOf(*images.color), FFX_API_RESOURCE_STATE_COMPUTE_READ);
+    dispatch.depth = DepthResource(depth_image);
+    dispatch.motionVectors = MotionPixels(*images.motion);
     dispatch.output =
         FidelityFx::Resource(images.output->GetImage(), images.output->info.pixel_format,
-                             size(*images.output), FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
+                             SizeOf(*images.output), FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
     dispatch.jitterOffset = {jitter_x, jitter_y};
     dispatch.motionVectorScale = {1.0f, 1.0f};
     dispatch.renderSize = {scene_size.width, scene_size.height};
@@ -546,7 +559,7 @@ bool Upscaler::EvaluateFsr(View& view, const SceneImages& images, VideoCore::Ima
     const auto& camera = *reinterpret_cast<const Camera*>(images.view_constants);
     dispatch.cameraNear = camera.near_plane;
     dispatch.cameraFar = camera.far_plane;
-    dispatch.cameraFovAngleVertical = 2.0f * std::atan(1.0f / camera.projection[1][1]);
+    dispatch.cameraFovAngleVertical = camera.VerticalFieldOfView();
     dispatch.viewSpaceToMetersFactor = 1.0f;
     const auto result = FidelityFx::Get()->Dispatch(&view.fsr, &dispatch.header);
     if (result != FFX_API_RETURN_OK) {
@@ -653,6 +666,11 @@ void Upscaler::RunMotionShader(vk::Pipeline pipeline, VideoCore::Image& motion,
     cmdbuf.pushConstants(*motion_layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(constants),
                          constants.data());
     cmdbuf.dispatch((output.width + 7) / 8, (output.height + 7) / 8, 1);
+}
+
+FfxApiResource Upscaler::MotionPixels(const VideoCore::Image& motion) const {
+    return FidelityFx::Resource(motion_pixels.image, MotionPixelsFormat, SizeOf(motion),
+                                FFX_API_RESOURCE_STATE_COMPUTE_READ);
 }
 
 void Upscaler::ConvertMotion(VideoCore::Image& motion) {

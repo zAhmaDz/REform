@@ -24,17 +24,23 @@ static double Milliseconds(Clock::duration duration) {
     return std::chrono::duration<double, std::milli>(duration).count();
 }
 
-void LogFrame() {
+void LogFrame(bool is_generated) {
     if (!Settings().frame_log) {
         return;
     }
     // Only called by the thread that shows the frames.
     static std::ofstream file{Common::FS::GetUserPath(Common::FS::PathType::LogDir) / "frames.csv"};
+    static std::ofstream generated_file{
+        Common::FS::GetUserPath(Common::FS::PathType::LogDir) / "generated.csv"};
     static const auto begin = Clock::now();
     static auto last = begin;
     static auto last_flush = begin;
 
     const auto now = Clock::now();
+    if (is_generated) {
+        generated_file << fmt::format("{:.2f}\n", Milliseconds(now.time_since_epoch()));
+        return;
+    }
     file << fmt::format("{:.2f},{:.2f},{},{:.2f},{:.0f}\n", Milliseconds(now.time_since_epoch()),
                         Milliseconds(now - last), num_compiles.exchange(0),
                         compile_us.exchange(0) / 1000.0, DebugState.GetDrawCallsAvg());
@@ -42,6 +48,7 @@ void LogFrame() {
     if (now - last_flush > std::chrono::seconds{1}) {
         last_flush = now;
         file.flush();
+        generated_file.flush();
     }
 }
 

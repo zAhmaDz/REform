@@ -37,6 +37,7 @@ struct Frame {
     bool is_hdr{false};
     u32 num_missing{}; // shaders that were not ready for this picture
     u8 id{};
+    Frame* generated{}; // picture to show before this one
 
     ImTextureID imgui_texture;
 };
@@ -102,6 +103,9 @@ public:
     void Present(Frame* frame, bool is_reusing_frame = false, bool is_game_frame = true);
     Frame* PrepareLastFrame();
 
+    /// Waits until the GPU has drawn a frame of the game.
+    void WaitUntilDrawn(const Frame* frame);
+
 private:
     Frame* GetRenderFrame();
 
@@ -119,6 +123,7 @@ private:
     HostPasses::FsrPass fsr_pass;
     HostPasses::FsrPass::Settings fsr_settings{};
     HostPasses::PostProcessingPass::Settings pp_settings{};
+    bool capture_next_frame{};
     HostPasses::PostProcessingPass pp_pass;
     AmdGpu::Liverpool* liverpool;
     Scheduler draw_scheduler;

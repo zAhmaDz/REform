@@ -18,6 +18,7 @@
 #include "imgui/shadnet_notifications_layer.h"
 #include "sdl_window.h"
 #include "deformers/frame_log.h"
+#include "deformers/port_settings.h"
 #include "video_core/buffer_cache/buffer.h"
 #include "video_core/renderdoc.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
@@ -465,7 +466,8 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
       swapchain{instance, window}, runtime{instance, draw_scheduler},
       rasterizer{std::make_unique<Rasterizer>(instance, draw_scheduler, runtime, liverpool)},
       texture_cache{rasterizer->GetTextureCache()} {
-    const u32 num_images = swapchain.GetImageCount();
+    // Generated frames wait together with the ones of the game.
+    const u32 num_images = swapchain.GetImageCount() * (rasterizer->GetFrameGenerator() ? 2 : 1);
     const vk::Device device = instance.GetDevice();
 
     // Create presentation frames.
@@ -705,7 +707,14 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     const vk::Extent2D image_size = {image.info.size.width, image.info.size.height};
     expected_ratio = static_cast<float>(image_size.width) / static_cast<float>(image_size.height);
 
-    const u32 capture_game_only_count = VideoCore::ConsumeGameOnlyScreenshotRequests();
+    u32 capture_game_only_count = VideoCore::ConsumeGameOnlyScreenshotRequests();
+    const bool capture_generated = std::exchange(capture_next_frame, false);
+    if (capture_generated) {
+        ++capture_game_only_count;
+    } else if (capture_game_only_count > 0 && rasterizer->GetFrameGenerator() &&
+               Deformers::Settings().test_frame_generation) {
+        capture_next_frame = true;
+    }
     std::optional<ScreenshotReadback> pending_screenshot;
 
     // Capture the guest output before any host-side scaling (FSR/PP) is applied.
@@ -758,18 +767,78 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     }
 
     frame->num_missing = Deformers::TakeMissingObjects();
+    frame->generated = nullptr;
+    if (auto* generator = rasterizer->GetFrameGenerator()) {
+        const auto generated_view = generator->Generate(image, view_info.format);
+        if (generated_view && capture_generated) {
+            auto readback = std::make_shared<ScreenshotReadback>(
+                instance, ScreenshotKind::GameOnly,
+                BuildScreenshotPaths(ScreenshotKind::GameOnly, 1), image_size.width,
+                image_size.height, vk::Format::eR8G8B8A8Srgb, false);
+            readback->paths[0].replace_filename("generated.png");
+            const auto change_layout = [&](vk::ImageLayout from, vk::ImageLayout to) {
+                const vk::ImageMemoryBarrier2 barrier{
+                    .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+                    .srcAccessMask = vk::AccessFlagBits2::eMemoryWrite,
+                    .dstStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+                    .dstAccessMask = vk::AccessFlagBits2::eMemoryRead,
+                    .oldLayout = from,
+                    .newLayout = to,
+                    .image = generator->Result(),
+                    .subresourceRange = frame_subresources,
+                };
+                cmdbuf.pipelineBarrier2(vk::DependencyInfo{
+                    .imageMemoryBarrierCount = 1,
+                    .pImageMemoryBarriers = &barrier,
+                });
+            };
+            change_layout(vk::ImageLayout::eShaderReadOnlyOptimal,
+                          vk::ImageLayout::eTransferSrcOptimal);
+            CopyImageToReadback(cmdbuf, generator->Result(), vk::ImageLayout::eTransferSrcOptimal,
+                                *readback);
+            change_layout(vk::ImageLayout::eTransferSrcOptimal,
+                          vk::ImageLayout::eShaderReadOnlyOptimal);
+            draw_scheduler.DeferPriorityOperation(
+                [readback] { SavePendingScreenshot(*readback); });
+        }
+        if (generated_view && frame->num_missing == 0) {
+            Frame* generated = GetRenderFrame();
+            auto generated_barrier = pre_barrier;
+            generated_barrier.image = generated->image;
+            cmdbuf.pipelineBarrier2(vk::DependencyInfo{
+                .imageMemoryBarrierCount = 1,
+                .pImageMemoryBarriers = &generated_barrier,
+            });
+            const auto scaled_view =
+                fsr_pass.Render(cmdbuf, generated_view, image_size,
+                                {generated->width, generated->height}, fsr_settings, false);
+            pp_pass.Render(cmdbuf, scaled_view, image_size, *generated, pp_settings);
+            generated->num_missing = 0;
+            generated->generated = nullptr;
+            frame->generated = generated;
+        }
+    }
 
     // Flush frame creation commands.
     frame->ready_semaphore = draw_scheduler.GetWorkSemaphore()->Handle();
     frame->ready_tick = draw_scheduler.CurrentTick();
+    if (frame->generated) {
+        frame->generated->ready_semaphore = frame->ready_semaphore;
+        frame->generated->ready_tick = frame->ready_tick;
+    }
     SubmitInfo info{};
     draw_scheduler.Flush(info);
     return frame;
 }
 
+void Presenter::WaitUntilDrawn(const Frame* frame) {
+    draw_scheduler.GetWorkSemaphore()->Wait(frame->ready_tick);
+}
+
 Frame* Presenter::PrepareBlankFrame(bool present_thread) {
     // Request a free presentation frame.
     Frame* frame = GetRenderFrame();
+    frame->generated = nullptr;
 
     auto& scheduler = present_thread ? present_scheduler : draw_scheduler;
     scheduler.EndRendering();
