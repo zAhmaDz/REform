@@ -368,12 +368,8 @@ Upscaler::View* Upscaler::FindView(const SceneImages& images, vk::Extent2D scene
     return views.emplace_back(std::move(view)).get();
 }
 
-bool Upscaler::Upscale(const SceneImages& images) {
-    const auto depths = std::exchange(depth_images, {});
-    const auto& full = images.output->info.size;
-    if (!ready || depths.empty() || scene_size.width == 0) {
-        return false;
-    }
+vk::Extent2D Upscaler::FindOutputSize(const VideoCore::Image& output) const {
+    const auto& full = output.info.size;
     // Find out which part of the image belongs to the view. It is a half in split screen, and
     // about a third for the replay in the corner. The game rounds the size of the scene down.
     const float scale = Settings().SceneScale();
@@ -386,8 +382,16 @@ bool Upscaler::Upscale(const SceneImages& images) {
         }
         return std::min(view_size, size);
     };
-    const vk::Extent2D output{find_size(scene_size.width, full.width),
-                              find_size(scene_size.height, full.height)};
+    return {find_size(scene_size.width, full.width),
+            find_size(scene_size.height, full.height)};
+}
+
+bool Upscaler::Upscale(const SceneImages& images) {
+    const auto depths = std::exchange(depth_images, {});
+    if (!ready || depths.empty() || scene_size.width == 0) {
+        return false;
+    }
+    const auto output = FindOutputSize(*images.output);
 
     ++evaluations;
     View* view = FindView(images, scene_size, output);
@@ -426,13 +430,14 @@ bool Upscaler::Upscale(const SceneImages& images) {
     }
     view->is_new = false;
 
+    first_frame_output = nullptr;
     finished_image = images.output->info.guest_address;
     finished_scene = scene_size;
     finished_output = output;
 
     // The effects that follow use the motion and depth with the size of the full image.
     if (scene_size != output) {
-        SetViewSize(images, output);
+        SetViewSize(images.view_constants, output, *images.output);
         UpscaleMotion(*images.motion, scene_size, output);
         for (auto* depth_image : depths) {
             UpscaleDepth(*depth_image, scene_size, output);
@@ -443,6 +448,49 @@ bool Upscaler::Upscale(const SceneImages& images) {
     const auto it = std::ranges::find(views, view, [](const auto& item) { return item.get(); });
     NextJitter(it - views.begin());
     return true;
+}
+
+bool Upscaler::UpscaleFirstFrame(VideoCore::Image& color, VideoCore::Image& output_image) {
+    const auto depths = std::exchange(depth_images, {});
+    if (!ready || depths.empty() || scene_size.width == 0) {
+        return false;
+    }
+    const auto output = FindOutputSize(output_image);
+    if (scene_size == output) {
+        return false;
+    }
+    runtime.Transit(&color, vk::ImageLayout::eTransferSrcOptimal,
+                    vk::PipelineStageFlagBits2::eTransfer, vk::AccessFlagBits2::eTransferRead);
+    runtime.Transit(&output_image, vk::ImageLayout::eTransferDstOptimal,
+                    vk::PipelineStageFlagBits2::eTransfer, vk::AccessFlagBits2::eTransferWrite);
+    runtime.FlushBarriers();
+    constexpr vk::ImageSubresourceLayers layers{vk::ImageAspectFlagBits::eColor, 0, 0, 1};
+    const auto corner = [](vk::Extent2D size) {
+        return vk::Offset3D{static_cast<s32>(size.width), static_cast<s32>(size.height), 1};
+    };
+    scheduler.CommandBuffer().blitImage(
+        color.GetImage(), vk::ImageLayout::eTransferSrcOptimal, output_image.GetImage(),
+        vk::ImageLayout::eTransferDstOptimal,
+        vk::ImageBlit{
+            .srcSubresource = layers,
+            .srcOffsets = std::array{vk::Offset3D{}, corner(scene_size)},
+            .dstSubresource = layers,
+            .dstOffsets = std::array{vk::Offset3D{}, corner(output)},
+        },
+        vk::Filter::eLinear);
+
+    finished_image = output_image.info.guest_address;
+    finished_scene = scene_size;
+    finished_output = output;
+    first_frame_output = &output_image;
+    for (auto* depth_image : depths) {
+        UpscaleDepth(*depth_image, scene_size, output);
+    }
+    return true;
+}
+
+void Upscaler::SetViewConstants(VAddr view_constants) {
+    SetViewSize(view_constants, finished_output, *std::exchange(first_frame_output, nullptr));
 }
 
 bool Upscaler::CreateDlss([[maybe_unused]] View& view) {
@@ -569,13 +617,14 @@ bool Upscaler::EvaluateFsr(View& view, const SceneImages& images, VideoCore::Ima
     return true;
 }
 
-void Upscaler::SetViewSize(const SceneImages& images, vk::Extent2D output) {
-    const auto& full = images.output->info.size;
-    auto* view = reinterpret_cast<ViewSize*>(images.view_constants + ViewSize::Offset);
-    if (std::abs(view->size[0] - scene_size.width) > 2.0f ||
-        std::abs(view->size[1] - scene_size.height) > 2.0f) {
+void Upscaler::SetViewSize(VAddr view_constants, vk::Extent2D output,
+                           const VideoCore::Image& image) {
+    const auto& full = image.info.size;
+    auto* view = reinterpret_cast<ViewSize*>(view_constants + ViewSize::Offset);
+    if (std::abs(view->size[0] - finished_scene.width) > 2.0f ||
+        std::abs(view->size[1] - finished_scene.height) > 2.0f) {
         LOG_ERROR(Render_Vulkan, "Unexpected view size {}x{} for a scene with {}x{}",
-                  view->size[0], view->size[1], scene_size.width, scene_size.height);
+                  view->size[0], view->size[1], finished_scene.width, finished_scene.height);
         return;
     }
     const float width = static_cast<float>(output.width);

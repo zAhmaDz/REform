@@ -299,14 +299,8 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
         return;
     }
     TracePass(pipeline, false);
-    if (frame_generator) {
-        // Copies the finished scene to the picture that the menus and texts are drawn on.
-        constexpr u64 CopyScene = 0x7358d02a;
-        const auto* pixel_shader = pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
-        if (pixel_shader && pixel_shader->pgm_hash == CopyScene) {
-            frame_generator->SetPictureWithoutHud(
-                texture_cache.GetImage(image_bindings[0].image_id));
-        }
+    if (upscaler) {
+        ObserveDraw(pipeline);
     }
     const auto state = BeginRendering(pipeline);
 
@@ -428,17 +422,57 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
     ResetBindings(false);
 }
 
+static VAddr GetAddress(const Shader::Info& shader, u32 constant) {
+    const auto& constants = shader.flattened_ud_buf;
+    return constants[constant] | (u64{constants[constant + 1]} << 32);
+}
+
+void Rasterizer::ObserveDraw(const Pipeline* pipeline) {
+    // Passes that may be the first to use the finished scene.
+    constexpr u64 CopyInsteadOfBlurHash = 0xacc70fa5;
+    constexpr u64 DepthOfFieldHash = 0xebe8cb34;
+    constexpr u64 ToneMappingHash = 0xea76c266;
+    // Copies the finished scene to the picture that the menus and texts are drawn on.
+    constexpr u64 CopySceneHash = 0x7358d02a;
+    const auto* pixel_shader = pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
+    if (!pixel_shader) {
+        return;
+    }
+    if (upscaler->NeedsViewConstants()) {
+        switch (pixel_shader->pgm_hash) {
+        case CopyInsteadOfBlurHash:
+        case ToneMappingHash:
+            // Second entry of a table.
+            upscaler->SetViewConstants(
+                *reinterpret_cast<const VAddr*>(GetAddress(*pixel_shader, 0) + 8));
+            break;
+        case DepthOfFieldHash:
+            upscaler->SetViewConstants(GetAddress(*pixel_shader, 4));
+            break;
+        }
+    }
+    if (frame_generator && pixel_shader->pgm_hash == CopySceneHash) {
+        frame_generator->SetPictureWithoutHud(
+            texture_cache.GetImage(image_bindings[0].image_id));
+    }
+}
+
 bool Rasterizer::UpscaleScene(const Shader::Info& temporal_filter) {
     constexpr u64 TemporalFilterHash = 0xb7e61154;
+    // Only copies the first frame of a view.
+    constexpr u64 FirstFrameHash = 0xa5e5ab19;
     // Among the constants of the shader.
-    constexpr u32 ViewConstants = 4;
     constexpr u32 HistoryWeight = 65;
-    if (temporal_filter.pgm_hash != TemporalFilterHash) {
+    const bool is_first_frame = temporal_filter.pgm_hash == FirstFrameHash;
+    if (temporal_filter.pgm_hash != TemporalFilterHash && !is_first_frame) {
         return false;
     }
     const auto image = [this](u32 binding) {
         return &texture_cache.GetImage(image_bindings[binding].image_id);
     };
+    if (is_first_frame) {
+        return upscaler->UpscaleFirstFrame(*image(0), *image(1));
+    }
     const auto& constants = temporal_filter.flattened_ud_buf;
     return upscaler->Upscale({
         .color = image(0),
@@ -446,7 +480,7 @@ bool Rasterizer::UpscaleScene(const Shader::Info& temporal_filter) {
         .output = image(3),
         .view = image(2)->info.guest_address,
         .has_history = constants[HistoryWeight] != 0,
-        .view_constants = constants[ViewConstants] | (u64{constants[ViewConstants + 1]} << 32),
+        .view_constants = GetAddress(temporal_filter, 4),
     });
 }
 

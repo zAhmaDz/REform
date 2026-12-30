@@ -135,6 +135,7 @@ private:
 
     bool FilterDraw();
 
+    void ObserveDraw(const Pipeline* pipeline);
     bool UpscaleScene(const Shader::Info& temporal_filter);
 
     void BindBuffers(const Shader::Info& stage, Shader::Backend::Bindings& binding,

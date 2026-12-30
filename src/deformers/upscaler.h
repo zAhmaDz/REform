@@ -65,6 +65,16 @@ public:
     /// Returns false if the temporal filter of the game has to run.
     bool Upscale(const SceneImages& images);
 
+    /// Enlarges the first frame of a view, for which the game uses another filter that neither
+    /// knows the frame before nor the motion.
+    bool UpscaleFirstFrame(VideoCore::Image& color, VideoCore::Image& output);
+
+    /// Whether the effects after the first frame of a view still need its new size.
+    bool NeedsViewConstants() const {
+        return first_frame_output != nullptr;
+    }
+    void SetViewConstants(VAddr view_constants);
+
     /// Null if no frames are generated.
     FrameGenerator* Generator() const {
         return generator.get();
@@ -83,7 +93,8 @@ private:
 
     View* FindView(const SceneImages& images, vk::Extent2D scene, vk::Extent2D output);
     void NextJitter(size_t evaluated_view);
-    void SetViewSize(const SceneImages& images, vk::Extent2D output);
+    vk::Extent2D FindOutputSize(const VideoCore::Image& output) const;
+    void SetViewSize(VAddr view_constants, vk::Extent2D output, const VideoCore::Image& image);
     void RunMotionShader(vk::Pipeline pipeline, VideoCore::Image& motion,
                          vk::ImageView target_view, vk::Extent2D scene, vk::Extent2D output);
     void ConvertMotion(VideoCore::Image& motion);
@@ -107,6 +118,7 @@ private:
     VAddr finished_image{};
     vk::Extent2D finished_scene{};
     vk::Extent2D finished_output{};
+    VideoCore::Image* first_frame_output{};
 
     // Of the scene drawn at the moment.
     vk::Extent2D scene_size{};
