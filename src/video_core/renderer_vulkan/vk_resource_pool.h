@@ -77,16 +77,27 @@ public:
 
 private:
     void CreateDescriptorPool();
+    void AllocateSets(vk::DescriptorSetLayout set_layout,
+                      std::span<vk::DescriptorSet, DescriptorSetBatch> sets);
 
 private:
+    struct Entry {
+        vk::DescriptorSet set;
+        u64 tick; // when it was used last
+    };
+
+    /// All sets with the same layout, which are used one after the other.
+    struct Ring {
+        std::vector<Entry> entries;
+        std::size_t next{};
+    };
+
     vk::Device device;
     Semaphore* work_semaphore;
     u32 descriptor_heap_count;
     std::span<const vk::DescriptorPoolSize> pool_sizes;
-    vk::DescriptorPool curr_pool;
-    std::deque<std::pair<vk::DescriptorPool, u64>> pending_pools;
-    using DescSetBatch = boost::container::static_vector<vk::DescriptorSet, DescriptorSetBatch>;
-    tsl::robin_map<u64, DescSetBatch> descriptor_sets;
+    std::vector<vk::DescriptorPool> pools;
+    tsl::robin_map<u64, Ring> descriptor_sets;
 };
 
 } // namespace Vulkan

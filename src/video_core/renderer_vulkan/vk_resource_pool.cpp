@@ -111,71 +111,48 @@ DescriptorHeap::DescriptorHeap(const Instance& instance, Semaphore* work_semapho
 }
 
 DescriptorHeap::~DescriptorHeap() {
-    device.destroyDescriptorPool(curr_pool);
-    for (const auto [pool, tick] : pending_pools) {
-        work_semaphore->Wait(tick);
+    for (const auto pool : pools) {
         device.destroyDescriptorPool(pool);
     }
 }
 
 vk::DescriptorSet DescriptorHeap::Commit(vk::DescriptorSetLayout set_layout) {
-    const u64 set_key = std::bit_cast<u64>(set_layout);
-    const auto [it, _] = descriptor_sets.try_emplace(set_key);
+    auto& [entries, next] = descriptor_sets[std::bit_cast<u64>(set_layout)];
+    const u64 tick = work_semaphore->CurrentTick();
 
-    // Check if allocated sets exist and pick one.
-    if (!it->second.empty()) {
-        const auto desc_set = it->second.back();
-        it.value().pop_back();
-        return desc_set;
+    // The next one was used the longest time ago. Allocate more if the GPU still needs it.
+    if (entries.empty() || !work_semaphore->IsFree(entries[next].tick)) {
+        std::array<vk::DescriptorSet, DescriptorSetBatch> sets;
+        AllocateSets(set_layout, sets);
+        std::array<Entry, DescriptorSetBatch> new_entries;
+        std::ranges::transform(sets, new_entries.begin(),
+                               [](vk::DescriptorSet set) { return Entry{.set = set, .tick = 0}; });
+        entries.insert(entries.begin() + next, new_entries.begin(), new_entries.end());
     }
 
-    DescSetBatch desc_sets(DescriptorSetBatch);
+    Entry& entry = entries[next];
+    entry.tick = tick;
+    next = (next + 1) % entries.size();
+    return entry.set;
+}
+
+void DescriptorHeap::AllocateSets(vk::DescriptorSetLayout set_layout,
+                                  std::span<vk::DescriptorSet, DescriptorSetBatch> sets) {
     std::array<vk::DescriptorSetLayout, DescriptorSetBatch> layouts;
     layouts.fill(set_layout);
-
     vk::DescriptorSetAllocateInfo alloc_info = {
-        .descriptorPool = curr_pool,
+        .descriptorPool = pools.back(),
         .descriptorSetCount = DescriptorSetBatch,
         .pSetLayouts = layouts.data(),
     };
-
-    // Attempt to allocate the descriptor set batch.
-    auto result = device.allocateDescriptorSets(&alloc_info, desc_sets.data());
-    if (result == vk::Result::eSuccess) {
-        const auto desc_set = desc_sets.back();
-        desc_sets.pop_back();
-        it.value() = std::move(desc_sets);
-        return desc_set;
-    }
-
-    // The pool has run out. Record current tick and place it in pending list.
-    ASSERT_MSG(result == vk::Result::eErrorOutOfPoolMemory ||
-                   result == vk::Result::eErrorFragmentedPool,
-               "Unexpected error during descriptor set allocation: {}", vk::to_string(result));
-    pending_pools.emplace_back(curr_pool, work_semaphore->CurrentTick());
-    if (const auto [pool, tick] = pending_pools.front(); work_semaphore->IsFree(tick)) {
-        curr_pool = pool;
-        pending_pools.pop_front();
-
-        const auto reset_result = device.resetDescriptorPool(curr_pool);
-        ASSERT_MSG(reset_result == vk::Result::eSuccess,
-                   "Unexpected error resetting descriptor pool: {}", vk::to_string(reset_result));
-    } else {
+    auto result = device.allocateDescriptorSets(&alloc_info, sets.data());
+    if (result == vk::Result::eErrorOutOfPoolMemory || result == vk::Result::eErrorFragmentedPool) {
         CreateDescriptorPool();
+        alloc_info.descriptorPool = pools.back();
+        result = device.allocateDescriptorSets(&alloc_info, sets.data());
     }
-
-    // Attempt to allocate again with fresh pool.
-    alloc_info.descriptorPool = curr_pool;
-    result = device.allocateDescriptorSets(&alloc_info, desc_sets.data());
     ASSERT_MSG(result == vk::Result::eSuccess,
-               "Unexpected error during descriptor set allocation {}", vk::to_string(result));
-
-    // We've changed pool so also reset descriptor batch cache.
-    descriptor_sets.clear();
-    const auto desc_set = desc_sets.back();
-    desc_sets.pop_back();
-    descriptor_sets[set_key] = std::move(desc_sets);
-    return desc_set;
+               "Unexpected error during descriptor set allocation: {}", vk::to_string(result));
 }
 
 void DescriptorHeap::CreateDescriptorPool() {
@@ -188,7 +165,7 @@ void DescriptorHeap::CreateDescriptorPool() {
     auto [pool_result, pool] = device.createDescriptorPool(pool_info);
     ASSERT_MSG(pool_result == vk::Result::eSuccess, "Failed to create descriptor pool: {}",
                vk::to_string(pool_result));
-    curr_pool = pool;
+    pools.push_back(pool);
 }
 
 } // namespace Vulkan

@@ -101,6 +101,7 @@ u8* Add(void (*run)(void*), u64 size) {
 
 void RunWorker() {
     Common::SetCurrentThreadName("Deformers:VulkanCommands");
+    Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
     u64 position = 0;
     while (true) {
         u64 written = queue.written.load(std::memory_order_acquire);
@@ -793,6 +794,8 @@ void Install() {
 }
 
 void AttachThread() {
+    // Everything else waits for these two threads.
+    Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
     is_attached = true;
 }
 

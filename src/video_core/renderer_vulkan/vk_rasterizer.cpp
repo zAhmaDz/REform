@@ -3,6 +3,7 @@
 
 #include <fmt/ranges.h>
 #include <fstream>
+#include <immintrin.h>
 #include "common/path_util.h"
 #include "deformers/port_settings.h"
 #include "common/debug.h"
@@ -975,6 +976,17 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, Shader::Backend::Binding
                              Shader::PushData& push_data) {
     Common::RecursiveSharedLock lock{mapped_ranges_mutex};
     const u64 alignment = instance.StorageMinAlignment();
+    // The game has just written the constants on another core, so load all of them at once.
+    for (const auto& desc : stage.buffers) {
+        if (desc.IsSpecial() || desc.is_written) {
+            continue;
+        }
+        const auto vsharp = desc.GetSharp(stage);
+        const u64 size = std::min<u64>(vsharp.GetSize(), 512);
+        for (u64 offset = 0; offset < size; offset += 64) {
+            _mm_prefetch(reinterpret_cast<const char*>(vsharp.base_address + offset), _MM_HINT_T0);
+        }
+    }
     for (const auto& desc : stage.buffers) {
         const auto src_access =
             vk::AccessFlagBits2::eShaderRead |
