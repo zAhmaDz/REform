@@ -67,6 +67,12 @@ static std::atomic<bool> mouse_look{};
 static std::atomic<bool> using_keyboard{};
 static std::atomic<u32> icon_style{};
 
+static std::atomic<bool> start_pressed{};
+
+void PressStart(bool down) {
+    start_pressed = down;
+}
+
 struct KeyState {
     u64 unknown;
     std::array<u64, 2> bits;
@@ -83,7 +89,8 @@ static s32 PS4_SYSV_ABI OnReadKeyboard(u64 index, KeyState* out) {
     for (u32 usage = 4; usage < 232 && usage < static_cast<u32>(num_keys); ++usage) {
         u16 key;
         std::memcpy(&key, game_image + KeyTable + usage * sizeof(u16), sizeof(key));
-        if (keys[usage] && key < NumKeys) {
+        const bool down = keys[usage] || (usage == SDL_SCANCODE_SPACE && start_pressed);
+        if (down && key < NumKeys) {
             out->bits[key / 64] |= 1ULL << (key % 64);
         }
     }

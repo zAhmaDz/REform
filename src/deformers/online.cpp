@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <chrono>
 #include <cstring>
 #include <fstream>
@@ -16,8 +17,10 @@
 
 #include "common/assert.h"
 #include "common/path_util.h"
+#include "core/libraries/net/net_upnp.h"
 #include "core/net/guest_net.h"
 #include "deformers/game_code.h"
+#include "deformers/game_input.h"
 #include "deformers/game_json.h"
 #include "deformers/online.h"
 #include "deformers/port_settings.h"
@@ -229,6 +232,15 @@ static std::atomic<s32> lobby_socket{-1};
 
 void SetOnlineSocket(s32 socket) {
     lobby_socket = socket;
+    if (Settings().online_host && Settings().online_upnp) {
+        auto& router = Libraries::Net::UPnPClient::Instance();
+        router.Start();
+        router.MapPortAsync(static_cast<u16>(Settings().online_port));
+        std::at_quick_exit([] {
+            Libraries::Net::UPnPClient::Instance().UnmapPort(
+                static_cast<u16>(Settings().online_port));
+        });
+    }
 }
 
 bool IsStrayPacket(s32 socket, const void* data, s64 size) {
@@ -297,6 +309,9 @@ static void PS4_SYSV_ABI OnUpdateClient(void* client) {
         Note("State {}", last_state);
         state_time = Seconds();
     }
+    // Straight to the friends, the title screen only is in the way.
+    const bool is_online = Settings().online_host || !Settings().online_join.empty();
+    PressStart(is_online && last_state == 0 && std::fmod(Seconds(), 1.0) < 0.2);
     void* view = Client::LobbyView(client);
     const s32 connection = view ? At<s32>(view, 0x20) : -1;
     if (connection != last_connection) {
@@ -353,8 +368,8 @@ void ConnectOnline(u8* image) {
     constexpr std::array<u8, 6> IsTrue{0x83, 0xf8, 0x05, 0x0f, 0x94, 0xc1};
     constexpr std::array<u8, 6> Yes{0xb1, 1, 0x90, 0x90, 0x90, 0x90}; // mov cl, 1
     ASSERT(std::memcmp(image + AllowIncomingOption, IsTrue.data(), IsTrue.size()) == 0);
-    std::memcpy(image + AllowIncomingOption, Yes.data(), Yes.size());
     if (Settings().online_host) {
+        std::memcpy(image + AllowIncomingOption, Yes.data(), Yes.size());
         // In a local match the players' side of the game looks straight into the world of the
         // host's side, which then doesn't tell anybody what happens in it. Host like the servers
         // of the game did instead, to the players of this copy as well.
