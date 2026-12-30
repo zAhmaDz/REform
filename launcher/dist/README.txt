@@ -28,6 +28,12 @@ PLAYING WITH FRIENDS
      a minute and press "Join". The host keeps the launcher open.
   4. In the lobby, everybody presses R (X on a gamepad) to be ready.
 
+  Several of you on one PC: set "Players on this PC" on the Friends page. The
+  others press the Menu button of their gamepad in the main menu, and the
+  lobby opens when all of them are in.
+
+  Joined too early? Press Esc on the message, the game tries again by itself.
+
   While you host, whoever knows your full name can look up the internet
   address of your home. Only give the name to friends.
 

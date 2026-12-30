@@ -201,6 +201,8 @@ vk::ImageView FrameGenerator::Generate(VideoCore::Image& picture, vk::Format for
             vk::PipelineStageFlagBits2::eFragmentShader, vk::AccessFlagBits2::eShaderRead, Compute,
             vk::AccessFlagBits2::eShaderWrite);
 
+    // The library records to the same command buffer.
+    CommandThread::Drain();
     ffxConfigureDescFrameGeneration configure{};
     configure.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATION;
     configure.frameGenerationEnabled = true;
