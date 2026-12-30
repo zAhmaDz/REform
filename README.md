@@ -86,6 +86,8 @@ When there is a new version, the launcher shows it on its first page. Press **Up
 
 Versions 1.0 and 1.1 can't do this yet: unpack the newest zip over your old folder once.
 
+[CHANGELOG.md](CHANGELOG.md) lists what is new in each version.
+
 ### Keys
 
 | Key | Does | Key | Does |
