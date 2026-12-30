@@ -13,6 +13,7 @@
 #include "core/loader/dwarf.h"
 #include "deformers/game_input.h"
 #include "deformers/port_settings.h"
+#include "deformers/online.h"
 #include "deformers/profile.h"
 
 namespace Core::SelfPatches {
@@ -34,6 +35,7 @@ void SetMainImage(std::string_view name, VAddr image_base, u64 image_size) {
     Deformers::ApplyToGame(reinterpret_cast<u8*>(image_base), image_size);
     Deformers::ConnectInput(reinterpret_cast<u8*>(image_base));
     Deformers::ConnectProfile(reinterpret_cast<u8*>(image_base));
+    Deformers::ConnectOnline(reinterpret_cast<u8*>(image_base));
 }
 
 #ifdef ARCH_X86_64

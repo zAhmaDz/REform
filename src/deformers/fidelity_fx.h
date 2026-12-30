@@ -13,6 +13,7 @@
 
 namespace Vulkan {
 class Instance;
+class Scheduler;
 }
 
 namespace Deformers {
@@ -28,7 +29,8 @@ struct FidelityFx {
     /// Returns null if the library is missing.
     static const FidelityFx* Get();
 
-    static ffxCreateBackendVKDesc Backend(const Vulkan::Instance& instance);
+    static ffxCreateBackendVKDesc Backend(const Vulkan::Instance& instance,
+                                          Vulkan::Scheduler& scheduler);
 
     /// Describes an image in one of the states FFX_API_RESOURCE_STATE_*. The library expects the
     /// layout that belongs to the state.

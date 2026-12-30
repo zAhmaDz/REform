@@ -30,6 +30,7 @@
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/net/net.h"
+#include "deformers/online.h"
 #include "core/libraries/net/net_error.h"
 #include "core/libraries/net/net_log.h"
 #include "core/libraries/net/net_p2p.h"
@@ -668,6 +669,18 @@ s32 PS4_SYSV_ABI sceNetBind(OrbisNetId s, const OrbisNetSockaddr* addr, u32 addr
     }
     if (port != 0 && IsReservedPort(port)) {
         return SetErrno(ReservedPortErrno);
+    }
+    if (auto* ip = reinterpret_cast<sockaddr_in*>(&host);
+        host.ss_family == AF_INET && info.type == SOCK_DGRAM && ip->sin_port == 0 &&
+        ip->sin_addr.s_addr == INADDR_ANY) {
+        // Friends have to find the lobby. Any other port is better than none if it is in use.
+        ip->sin_port = Deformers::TakeOnlinePort();
+        if (ip->sin_port != 0 &&
+            Core::Net::SocketBind(s, reinterpret_cast<sockaddr*>(&host), host_len).error ==
+                Error::Ok) {
+            return 0;
+        }
+        ip->sin_port = 0;
     }
     const auto r = Core::Net::SocketBind(s, reinterpret_cast<sockaddr*>(&host), host_len);
     if (r.error == Error::Ok) {

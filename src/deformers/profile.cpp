@@ -13,6 +13,7 @@
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "common/path_util.h"
+#include "deformers/game_code.h"
 #include "deformers/profile.h"
 
 namespace Deformers {
@@ -26,7 +27,6 @@ constexpr u32 MarkProfileChanged = 0x3dd553; // or byte [rax + ProfileFlags], 1
 constexpr u32 GetThreadValue = 0x7e6e60;
 constexpr u32 AllocatorKey = 0xe24b18;
 constexpr u32 LocalPlayers = 0xe43160;
-constexpr u32 FreeCode = 0xdeb7c0; // after the end of the code, in the same page
 
 constexpr u32 ProfileJson = 8;
 constexpr u32 ProfileFlags = 0xc4;
@@ -123,31 +123,14 @@ static void PS4_SYSV_ABI OnProfileChanged(u8* player) {
                                                                                text.data);
 }
 
-/// Replaces an instruction by a call, with rax as the argument if it holds one.
-static void Call(u32 offset, u32 size, u32 stub, void* target, bool pass_rax) {
-    std::array<u8, 15> code{0x48, 0x89, 0xc7};  // mov rdi, rax
-    size_t used = pass_rax ? 3 : 0;
-    code[used++] = 0x48; // movabs rax, target
-    code[used++] = 0xb8;
-    std::memcpy(code.data() + used, &target, sizeof(target));
-    used += sizeof(target);
-    code[used++] = 0xff; // jmp rax
-    code[used++] = 0xe0;
-    std::memcpy(game_image + stub, code.data(), used);
-
-    std::memset(game_image + offset, 0x90, size);
-    game_image[offset] = 0xe8;
-    const u32 distance = stub - (offset + 5);
-    std::memcpy(game_image + offset + 1, &distance, sizeof(distance));
-}
-
 void ConnectProfile(u8* image) {
     game_image = image;
     constexpr std::array<u8, 7> Mark{0x80, 0x88, 0xc4, 0, 0, 0, 1};
     ASSERT(image[LoadDefaultProfile] == 0xe8 &&
            std::memcmp(image + MarkProfileChanged, Mark.data(), Mark.size()) == 0);
-    Call(LoadDefaultProfile, 5, FreeCode, reinterpret_cast<void*>(&OnLoadProfile), false);
-    Call(MarkProfileChanged, 7, FreeCode + 16, reinterpret_cast<void*>(&OnProfileChanged), true);
+    ReplaceByCall(image, LoadDefaultProfile, 5, 0, reinterpret_cast<void*>(&OnLoadProfile));
+    ReplaceByCall(image, MarkProfileChanged, 7, 1, reinterpret_cast<void*>(&OnProfileChanged),
+                  true);
 }
 
 } // namespace Deformers

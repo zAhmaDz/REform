@@ -935,6 +935,9 @@ set(COMMON src/common/logging/classes.cpp
            src/deformers/test_gamepads.cpp
            src/deformers/test_gamepads.h
            src/deformers/port_settings.h
+           src/deformers/game_code.h
+           src/deformers/online.cpp
+           src/deformers/online.h
            src/deformers/profile.cpp
            src/deformers/profile.h
            src/deformers/fidelity_fx.cpp

@@ -71,6 +71,11 @@ struct PortSettings {
     /// Makes every form, hat, face, emote and tag available without the shop.
     bool unlock_everything = true;
 
+    /// UDP port for online matches.
+    u32 online_port = 47017;
+    /// Address of the host to play with, like 192.168.1.2:47017.
+    std::string online_join;
+
     bool UsesUpscaler() const {
         return upscaler == "dlss" || upscaler == "fsr";
     }

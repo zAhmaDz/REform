@@ -617,7 +617,7 @@ bool Upscaler::EvaluateDlss([[maybe_unused]] View& view, [[maybe_unused]] const 
 }
 
 bool Upscaler::CreateFsr(View& view) {
-    auto backend = FidelityFx::Backend(instance);
+    auto backend = FidelityFx::Backend(instance, scheduler);
     ffxCreateContextDescUpscale create{};
     create.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
     create.header.pNext = &backend.header;

@@ -9,6 +9,7 @@
 #include "common/logging/log.h"
 #include "deformers/fidelity_fx.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
+#include "video_core/renderer_vulkan/vk_scheduler.h"
 
 namespace Deformers {
 
@@ -56,11 +57,28 @@ const FidelityFx* FidelityFx::Get() {
     return functions ? &*functions : nullptr;
 }
 
+static Vulkan::Scheduler* view_scheduler;
+
+/// Frame generation uses two of the four sets of views that the library keeps in every frame. It
+/// would destroy them after two frames, while the GPU can still be using them.
+static VKAPI_ATTR void VKAPI_CALL DestroyViewLater(VkDevice device, VkImageView view,
+                                                   const VkAllocationCallbacks* allocator) {
+    if (!view) {
+        return;
+    }
+    view_scheduler->DeferOperation([device, view, allocator] {
+        VULKAN_HPP_DEFAULT_DISPATCHER.vkDestroyImageView(device, view, allocator);
+    });
+}
+
 /// The library asks for functions of extensions that are part of Vulkan now, and calls them without
 /// a check. The driver only knows them by their new names while the extensions are not enabled.
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceFunction(VkDevice device,
                                                                   const char* name) {
     const auto get = VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceProcAddr;
+    if (std::string_view{name} == "vkDestroyImageView") {
+        return reinterpret_cast<PFN_vkVoidFunction>(&DestroyViewLater);
+    }
     if (const auto function = get(device, name)) {
         return function;
     }
@@ -70,7 +88,9 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceFunction(VkDevice devic
                : nullptr;
 }
 
-ffxCreateBackendVKDesc FidelityFx::Backend(const Vulkan::Instance& instance) {
+ffxCreateBackendVKDesc FidelityFx::Backend(const Vulkan::Instance& instance,
+                                           Vulkan::Scheduler& scheduler) {
+    view_scheduler = &scheduler;
     ffxCreateBackendVKDesc backend{};
     backend.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK;
     backend.vkDevice = instance.GetDevice();

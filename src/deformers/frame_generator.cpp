@@ -85,7 +85,7 @@ bool FrameGenerator::Create(vk::Extent2D size) {
         .subresourceRange = ColorRange,
     }));
 
-    auto backend = FidelityFx::Backend(instance);
+    auto backend = FidelityFx::Backend(instance, scheduler);
     ffxCreateContextDescFrameGeneration create{};
     create.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION;
     create.header.pNext = &backend.header;
