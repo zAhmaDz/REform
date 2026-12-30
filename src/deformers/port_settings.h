@@ -73,6 +73,8 @@ struct PortSettings {
 
     /// UDP port for online matches.
     u32 online_port = 47017;
+    /// Lets other copies join the local matches of this one.
+    bool online_host = false;
     /// Address of the host to play with, like 192.168.1.2:47017.
     std::string online_join;
 

@@ -116,11 +116,41 @@ void Rasterizer::TracePass(const Pipeline* pipeline, bool is_compute) {
             trace_file << ' ' << describe(cb_descs[cb], false);
         }
         trace_file << " db " << describe(db_desc, false);
+        if (key.mrt_mask & 1) {
+            traced_target = cb_descs[0].image_id;
+            traced_target_address = texture_cache.GetImage(traced_target).info.guest_address;
+        }
     }
     trace_file << " | tex" << textures << '\n';
     if (++trace_count == MaxTracePasses) {
         FinishTrace();
     }
+}
+
+void Rasterizer::TraceImage(VAddr next_target) {
+    constexpr size_t MaxImages = 80;
+    if (!trace_file.is_open() || !traced_target || next_target == traced_target_address ||
+        traced_images.size() == MaxImages) {
+        return;
+    }
+    auto& image = texture_cache.GetImage(traced_target);
+    traced_target = {};
+    const auto& info = image.info;
+    if (info.guest_address != traced_target_address || info.num_samples != 1 ||
+        info.size.width < 128) {
+        return;
+    }
+    const vk::BufferImageCopy copy{
+        .imageSubresource{.aspectMask = vk::ImageAspectFlagBits::eColor, .layerCount = 1},
+        .imageExtent = {info.size.width, info.size.height, 1},
+    };
+    auto& traced = traced_images.emplace_back(
+        VideoCore::Buffer{instance, 0, u64{info.size.width} * info.size.height * info.num_bits / 8,
+                          VideoCore::MemoryType::HostCached},
+        fmt::format("{:02}_{}_{:x}_{}x{}_{}.raw", traced_images.size(), trace_count,
+                    info.guest_address, info.size.width, info.size.height,
+                    vk::to_string(info.pixel_format)));
+    runtime.DownloadImage(&image, &traced.buffer, std::span{&copy, 1});
 }
 
 void Rasterizer::StartTrace() {
@@ -152,6 +182,14 @@ void Rasterizer::FinishTrace() {
         trace_file << '\n';
     }
     trace_file.close();
+    for (auto& [buffer, name] : traced_images) {
+        buffer.Invalidate(0, buffer.SizeBytes());
+        std::ofstream file{Common::FS::GetUserPath(Common::FS::PathType::LogDir) / name,
+                           std::ios::binary};
+        file.write(reinterpret_cast<const char*>(buffer.mapped_data.data()), buffer.SizeBytes());
+    }
+    traced_images.clear();
+    traced_target = {};
 }
 
 bool Rasterizer::FilterDraw() {
@@ -292,6 +330,7 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
     }
 
     const auto& regs = liverpool->regs;
+    TraceImage(regs.color_buffers[0].Address());
     const GraphicsPipeline* pipeline = pipeline_cache.GetGraphicsPipeline();
     if (!pipeline) {
         return;

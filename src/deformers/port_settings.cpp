@@ -82,6 +82,7 @@ PortSettings Load(bool allow_upscaler = true) {
     read("upscaler", s.upscaler);
     read("unlock_everything", s.unlock_everything);
     read("online_port", s.online_port);
+    read("online_host", s.online_host);
     read("online_join", s.online_join);
     read("upscaler_mode", s.upscaler_mode);
     read("frame_generation", s.frame_generation);

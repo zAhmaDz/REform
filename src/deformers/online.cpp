@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: Copyright 2026 Deformers Port
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstring>
 #include <fstream>
 #include <random>
 #include <string>
+#include <vector>
 
 #include <fmt/chrono.h>
 #include <fmt/format.h>
@@ -24,6 +26,9 @@ constexpr u32 UpdateClientCall = 0x3634da;
 constexpr u32 UpdateClient = 0x4a20e0;
 constexpr u32 AskMatchmakerCall = 0x620f5c; // for the identities of players that enter a lobby
 constexpr u32 AllowIncomingOption = 0x49b9fd; // cmp eax, True; sete cl
+constexpr u32 HostSharesWorld = 0x48c44a;  // mov edx, [rsp + 0x20]
+constexpr u32 ClientSharesWorld = 0x3efd7a; // and r14b, 8
+constexpr u32 HostGame = 0xe33410;
 constexpr u32 EnterLobby = 0x48f8a0;
 constexpr u32 SendJoinRequest = 0x61f3e0;
 
@@ -40,6 +45,9 @@ template <typename Function>
 static Function* GameFunction(u32 offset) {
     return reinterpret_cast<Function*>(game_image + offset);
 }
+
+constexpr u32 LocalPlayers = 0xe43160;
+constexpr size_t MaxLocalPlayers = 4;
 
 /// State of the game client.
 enum class ClientState : s32 {
@@ -141,12 +149,49 @@ static void AskHost(void* client) {
     Note("Asked the host to let {} players in", count);
 }
 
+/// Players without an account would get random names.
+static void NamePlayers() {
+    constexpr u32 Name = 0x70;
+    constexpr size_t NameSize = 32;
+
+    static std::array<u8*, MaxLocalPlayers> named{};
+    auto* const* players = &At<u8*>(game_image, LocalPlayers);
+    for (size_t i = 0; i < MaxLocalPlayers; ++i) {
+        if (players[i] == named[i]) {
+            continue;
+        }
+        named[i] = players[i];
+        if (u8* player = players[i]) {
+            auto name = Settings().player_name;
+            if (i > 0) {
+                name += fmt::format(" {}", i + 1);
+            }
+            std::memset(player + Name, 0, NameSize);
+            std::memcpy(player + Name, name.data(), std::min(name.size(), NameSize - 1));
+        }
+    }
+}
+
+/// The players of this copy look at a world of their own.
+static void HideHostWorld() {
+    void* game = At<void*>(game_image, HostGame);
+    void* world = game ? At<void*>(game, 0x2b0) : nullptr;
+    if (world && (At<u32>(world, 0x40) & 1) != 0) {
+        using SetVisible = void PS4_SYSV_ABI(void*, s32);
+        reinterpret_cast<SetVisible*>(At<void**>(world, 0)[0x60 / 8])(world, 0);
+    }
+}
+
 static void PS4_SYSV_ABI OnUpdateClient(void* client) {
     static s32 last_state = -1;
     static s32 last_connection = -1;
     static bool has_asked = false;
     static double state_time = 0.0;
 
+    NamePlayers();
+    if (Settings().online_host) {
+        HideHostWorld();
+    }
     const auto state = Client::State(client);
     if (static_cast<s32>(state) != last_state) {
         last_state = static_cast<s32>(state);
@@ -200,6 +245,18 @@ void ConnectOnline(u8* image) {
     constexpr std::array<u8, 6> Yes{0xb1, 1, 0x90, 0x90, 0x90, 0x90}; // mov cl, 1
     ASSERT(std::memcmp(image + AllowIncomingOption, IsTrue.data(), IsTrue.size()) == 0);
     std::memcpy(image + AllowIncomingOption, Yes.data(), Yes.size());
+    if (Settings().online_host) {
+        // In a local match the players' side of the game looks straight into the world of the
+        // host's side, which then doesn't tell anybody what happens in it. Host like the servers
+        // of the game did instead, to the players of this copy as well.
+        constexpr std::array<u8, 4> IsLocal{0x8b, 0x54, 0x24, 0x20};
+        constexpr std::array<u8, 4> No{0x31, 0xd2, 0x66, 0x90}; // xor edx, edx
+        ASSERT(std::memcmp(image + HostSharesWorld, IsLocal.data(), IsLocal.size()) == 0);
+        std::memcpy(image + HostSharesWorld, No.data(), No.size());
+        constexpr std::array<u8, 4> LocalMatch{0x41, 0x80, 0xe6, Client::LocalMatch};
+        ASSERT(std::memcmp(image + ClientSharesWorld, LocalMatch.data(), LocalMatch.size()) == 0);
+        image[ClientSharesWorld + 3] = 0;
+    }
     ReplaceByCall(image, UpdateClientCall, 5, 2, reinterpret_cast<void*>(&OnUpdateClient));
     ReplaceByCall(image, AskMatchmakerCall, 5, 3, reinterpret_cast<void*>(&DontAskMatchmaker));
 }

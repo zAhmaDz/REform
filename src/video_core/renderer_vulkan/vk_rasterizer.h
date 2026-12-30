@@ -253,6 +253,17 @@ private:
     std::ofstream trace_file;
     vk::UniqueQueryPool trace_times;
     u32 trace_count{};
+
+    /// A picture that a traced pass has drawn.
+    struct TracedImage {
+        VideoCore::Buffer buffer;
+        std::string name;
+    };
+    /// Keeps the picture that was drawn last if the next draw is into another one.
+    void TraceImage(VAddr next_target);
+    std::vector<TracedImage> traced_images;
+    VideoCore::ImageId traced_target{};
+    VAddr traced_target_address{};
 };
 
 } // namespace Vulkan
