@@ -73,6 +73,15 @@ rad_copyseq_1.text = "www.readyatdawn.com/legal")",
         "tabs <- [ tab_0, tab_1, tab_2, tab_3, tab_4, tab_5, tab_6, tab_7 ]",
         "tabs <- [ tab_0, tab_1, tab_2, tab_3, tab_4, tab_5, tab_6 ]",
     },
+    {
+        // The list has two forms that were never finished, a werewolf and a dragon. The game has no
+        // files for them: the scripts of the workshop stopped for good when one was selected, so
+        // the menu and the form disappeared.
+        "/json/fulcrum/item_unlocks.json",
+        "\"name\": \"bubbles\"",
+        "\"name\": \"dragon\"",
+        "\"name\": \"bubbles\"",
+    },
 };
 
 void ChangeMenuTexts(std::string_view path, std::span<char> script) {
