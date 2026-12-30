@@ -105,7 +105,7 @@ private:
     void RunMotionShader(vk::Pipeline pipeline, VideoCore::Image& motion,
                          vk::ImageView target_view, vk::Extent2D scene, vk::Extent2D output);
     void ConvertMotion(VideoCore::Image& motion);
-    FfxApiResource MotionPixels(const VideoCore::Image& motion) const;
+    FfxApiResource MotionPixels() const;
     void UpscaleMotion(VideoCore::Image& motion, vk::Extent2D scene, vk::Extent2D output);
     void UpscaleDepth(VideoCore::Image& depth, vk::Extent2D scene, vk::Extent2D output);
     void PrepareScratch(VideoCore::UniqueImage& scratch, const VideoCore::Image& like);
@@ -129,6 +129,8 @@ private:
     vk::Extent2D finished_output{};
     vk::Extent2D first_frame_size{}; // of the whole image
 
+    // Of the images that scenes are drawn to. Those of a split screen are smaller.
+    vk::Extent2D target_size{};
     // Of the scene drawn at the moment.
     vk::Extent2D scene_size{};
     std::vector<VideoCore::ImageReference> depth_images;

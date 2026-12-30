@@ -178,6 +178,7 @@ Upscaler::Upscaler(const Vulkan::Instance& instance_, Vulkan::Scheduler& schedul
       scratch_motion{instance.GetDevice(), instance.GetAllocator()},
       scratch_depth{instance.GetDevice(), instance.GetAllocator()},
       motion_pixels{instance.GetDevice(), instance.GetAllocator()} {
+    target_size = vk::Extent2D{Settings().render_width, Settings().render_height};
     if (IsFsr()) {
         ready = FidelityFx::Get() != nullptr;
     }
@@ -304,11 +305,10 @@ void Upscaler::AdjustViewport(vk::Viewport& viewport, vk::Rect2D& scissor, Video
                               bool writes_depth, bool is_copy) {
     const u32 width = depth.info.size.width;
     const u32 height = depth.info.size.height;
-    const bool is_scene =
-        width == Settings().render_width && height == Settings().render_height;
+    const bool is_scene = width == target_size.width && height == target_size.height;
     // Some effects are drawn with half the resolution.
     const bool is_half =
-        width * 2 == Settings().render_width && height * 2 == Settings().render_height;
+        width * 2 == target_size.width && height * 2 == target_size.height;
     if (!ready || (!is_scene && !is_half)) {
         return;
     }
@@ -375,7 +375,8 @@ Upscaler::View* Upscaler::FindView(const SceneImages& images, vk::Extent2D scene
 
     auto* view = CreateView(images.view, scene, output);
     const auto full = SizeOf(*images.output);
-    if (view && output == full) {
+    const bool is_split = full.width != Settings().render_width;
+    if (view && output == full && !is_split) {
         // Creating a view takes long enough to be noticed when the replay appears during a match,
         // so do it now.
         const auto replay_size = [](u32 size, float part) {
@@ -433,6 +434,7 @@ vk::Extent2D Upscaler::FindOutputSize(vk::Extent2D scene, vk::Extent2D full) con
 }
 
 bool Upscaler::Upscale(const SceneImages& images) {
+    target_size = SizeOf(*images.output);
     const auto depths = TakeDepthImages();
     if (!ready || depths.empty() || scene_size.width == 0) {
         return false;
@@ -463,7 +465,7 @@ bool Upscaler::Upscale(const SceneImages& images) {
     if (generator) {
         generator->AddScene({
             .depth = DepthResource(*depths.front()),
-            .motion = MotionPixels(*images.motion),
+            .motion = MotionPixels(),
             .size = scene_size,
             .jitter{jitter_x, jitter_y},
             .camera = reinterpret_cast<const Camera*>(images.view_constants),
@@ -497,6 +499,7 @@ bool Upscaler::Upscale(const SceneImages& images) {
 }
 
 bool Upscaler::UpscaleFirstFrame(VideoCore::Image& color, VideoCore::Image& output_image) {
+    target_size = SizeOf(output_image);
     const auto depths = TakeDepthImages();
     if (!ready || depths.empty() || scene_size.width == 0) {
         return false;
@@ -639,7 +642,7 @@ bool Upscaler::EvaluateFsr(View& view, const SceneImages& images, VideoCore::Ima
         FidelityFx::Resource(images.color->GetImage(), images.color->info.pixel_format,
                              SizeOf(*images.color), FFX_API_RESOURCE_STATE_COMPUTE_READ);
     dispatch.depth = DepthResource(depth_image);
-    dispatch.motionVectors = MotionPixels(*images.motion);
+    dispatch.motionVectors = MotionPixels();
     dispatch.output =
         FidelityFx::Resource(images.output->GetImage(), images.output->info.pixel_format,
                              SizeOf(*images.output), FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -724,7 +727,7 @@ void Upscaler::PrepareScratch(VideoCore::UniqueImage& scratch, const VideoCore::
     scratch.Create({
         .imageType = vk::ImageType::e2D,
         .format = like.info.pixel_format,
-        .extent{like.info.size.width, like.info.size.height, 1},
+        .extent{Settings().render_width, Settings().render_height, 1},
         .mipLevels = 1,
         .arrayLayers = 1,
         .samples = vk::SampleCountFlagBits::e1,
@@ -770,8 +773,9 @@ void Upscaler::RunMotionShader(vk::Pipeline pipeline, VideoCore::Image& motion,
     cmdbuf.dispatch((output.width + 7) / 8, (output.height + 7) / 8, 1);
 }
 
-FfxApiResource Upscaler::MotionPixels(const VideoCore::Image& motion) const {
-    return FidelityFx::Resource(motion_pixels.image, MotionPixelsFormat, SizeOf(motion),
+FfxApiResource Upscaler::MotionPixels() const {
+    return FidelityFx::Resource(motion_pixels.image, MotionPixelsFormat,
+                                {Settings().render_width, Settings().render_height},
                                 FFX_API_RESOURCE_STATE_COMPUTE_READ);
 }
 
@@ -780,7 +784,7 @@ void Upscaler::ConvertMotion(VideoCore::Image& motion) {
         motion_pixels.Create({
             .imageType = vk::ImageType::e2D,
             .format = MotionPixelsFormat,
-            .extent{motion.info.size.width, motion.info.size.height, 1},
+            .extent{Settings().render_width, Settings().render_height, 1},
             .mipLevels = 1,
             .arrayLayers = 1,
             .samples = vk::SampleCountFlagBits::e1,
