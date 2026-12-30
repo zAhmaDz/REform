@@ -463,6 +463,30 @@ void ApplyToGame(u8* image, u64 image_size) {
         patch.Write(ScriptRandom, value);
     }
 
+    // The recorder of the instant replays reads from the model of everything that is attached to a
+    // player, but some accessories have none.
+    constexpr u32 ReplaySize = 0x367305;
+    constexpr u32 ReplayRecord = 0x4dc85d;
+    if (patch.Matches(ReplaySize, {0x48, 0x8b, 0x80, 0xa8}) &&
+        patch.Matches(ReplayRecord, {0x48, 0x8b, 0x81, 0xa8})) {
+        patch.Write(ReplaySize, std::array<u8, 29>{
+                                    0x48, 0x8b, 0x80, 0xa8, 0, 0, 0,       // mov rax, [rax + 0xa8]
+                                    0x6a, 0x40, 0x5f,                      // mov rdi, 0x40
+                                    0x48, 0x85, 0xc0,                      // test rax, rax
+                                    0x74, 0x0e,                            // je end
+                                    0x48, 0x83, 0xb8, 0x28, 0x0c, 0, 0, 0, // cmp [rax + 0xc28], 0
+                                    0x74, 0x04,                            // je end
+                                    0x83, 0xc7, 0x20,                      // add edi, 0x20
+                                    0x90});
+        patch.Write(ReplayRecord, std::array<u8, 25>{
+                                      0x48, 0x8b, 0x81, 0xa8, 0, 0, 0,       // mov rax, [rcx + 0xa8]
+                                      0x48, 0x85, 0xc0,                      // test rax, rax
+                                      0x74, 0x59,                            // je end
+                                      0x48, 0x83, 0xb8, 0x28, 0x0c, 0, 0, 0, // cmp [rax + 0xc28], 0
+                                      0x0f, 0x95, 0xc0,                      // setne al
+                                      0xeb, 0x4c});                          // jmp end
+    }
+
     if (s.unlock_everything) {
         // Searches for an item in the list of the ones that the player has. Jump to the code for
         // the items that are found.

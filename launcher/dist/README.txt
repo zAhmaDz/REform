@@ -8,22 +8,45 @@ FIRST START
   takes about two minutes and 7 GB.
 
 KEYS
-  Mouse         look, menus
-  WASD          move            Space   jump / OK
-  Other keys    in the game, under Options
-  F10           frame rate      F11     full screen
+  Mouse         look, menus               Left mouse    shoot
+  WASD          move                      Right mouse   charge
+  Space         jump, OK                  Shift         grab
+  Q             power                     Ctrl          shield
+  R             ready in the lobby        Esc           menu, back
+  F10           frame rate                F11           full screen
+  F12           screenshot (user\screenshots)
 
-  Gamepads work without setup. More players join in the main menu with the
-  Menu button of their gamepad.
+  Keys can be changed in the game, under Options. Gamepads work without
+  setup. More players join in the main menu with the Menu button of their
+  gamepad.
+
+PLAYING WITH FRIENDS
+  Everybody needs this port with their own copy of the game.
+  1. Open Friends in the launcher and press "Go online".
+  2. Send each other your full names, like Blobby#1234, and add them.
+  3. One of you presses "Host a match". The others see it within about half
+     a minute and press "Join". The host keeps the launcher open.
+  4. In the lobby, everybody presses R (X on a gamepad) to be ready.
+
+  While you host, whoever knows your full name can look up the internet
+  address of your home. Only give the name to friends.
+
+  If a friend doesn't get in: the router of the host has to let UDP port
+  47017 through. The launcher asks it to (UPnP), but some routers and many
+  mobile or shared connections don't allow it. Then either let somebody else
+  host, or install the same free network app on both PCs (Tailscale, ZeroTier
+  or Radmin VPN) and use "Join by address" with the host's address from it.
 
 IF SOMETHING IS WRONG
   Turn on "Detailed log" in the launcher and look in user\log.
   Deleting the folder user\cache makes the game build its shaders again.
-  Your settings and progress are in the "user" folder.
+  Your settings and outfits are in the "user" folder.
+  Overlays of MSI Afterburner / RivaTuner don't show while DLSS is on.
 
 ABOUT
   The game is by Ready at Dawn. This port has no game files; it runs your own
   copy. It is based on shadPS4 (GPL-2.0-or-later) with changes made for this
   game. Licences are in the "licenses" folder. If you give Deformers.exe to
-  anyone else, you have to offer them its source code as well. Don't share
-  the "game" and "user" folders.
+  anyone else, you have to offer them its source code as well, and leave out
+  nvngx_dlss.dll: it belongs to NVIDIA and its licence doesn't go together
+  with the GPL. Don't share the "game" and "user" folders.
