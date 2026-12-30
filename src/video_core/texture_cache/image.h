@@ -83,6 +83,14 @@ public:
     vk::DeviceSize size_bytes{};
 };
 
+/// Tells an image apart from a later one in the same place.
+struct ImageReference {
+    ImageId id{};
+    u64 uid{};
+
+    bool operator==(const ImageReference&) const = default;
+};
+
 struct Image : public Common::LRUNode<> {
     explicit Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime,
                    Common::SlotVector<ImageView>& slot_image_views, const ImageInfo& info);

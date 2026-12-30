@@ -14,6 +14,10 @@ class Runtime;
 class Scheduler;
 } // namespace Vulkan
 
+namespace VideoCore {
+class TextureCache;
+} // namespace VideoCore
+
 namespace Deformers {
 
 /// The start of the view constants of the game. Its vectors are rows.
@@ -45,14 +49,14 @@ public:
     };
 
     explicit FrameGenerator(const Vulkan::Instance& instance, Vulkan::Scheduler& scheduler,
-                            Vulkan::Runtime& runtime);
+                            Vulkan::Runtime& runtime, VideoCore::TextureCache& texture_cache);
     ~FrameGenerator();
 
     /// Has to be called before the depth and motion of the frame change.
     void AddScene(const Scene& scene);
 
     /// Takes note of the picture that the game is about to draw its menus and texts on.
-    void SetPictureWithoutHud(VideoCore::Image& image);
+    void SetPictureWithoutHud(const VideoCore::Image& image);
 
     /// Creates the picture before the finished one of this frame. The format is the one that the
     /// picture is shown with. Returns a view of the result, with sRGB colors, or null if there is
@@ -70,6 +74,7 @@ private:
     const Vulkan::Instance& instance;
     Vulkan::Scheduler& scheduler;
     Vulkan::Runtime& runtime;
+    VideoCore::TextureCache& texture_cache;
 
     bool has_failed{};
     ffxContext context{};
@@ -81,7 +86,7 @@ private:
     u32 num_scenes{};
     bool is_continuous{};     // the frame before went through all steps
     bool scene_has_history{};
-    VideoCore::Image* picture_without_hud{};
+    VideoCore::ImageReference picture_without_hud{};
     u32 num_pictures{};
     std::chrono::steady_clock::time_point last_time{};
 };

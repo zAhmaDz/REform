@@ -56,7 +56,7 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime
     }
     memory->SetRasterizer(this);
     if (Deformers::Settings().UsesUpscaler()) {
-        upscaler = std::make_unique<Deformers::Upscaler>(instance, scheduler, runtime);
+        upscaler = std::make_unique<Deformers::Upscaler>(instance, scheduler, runtime, texture_cache);
         frame_generator = upscaler->Generator();
     }
 

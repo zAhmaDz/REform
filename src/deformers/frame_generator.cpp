@@ -11,6 +11,7 @@
 #include "video_core/renderer_vulkan/vk_platform.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
+#include "video_core/texture_cache/texture_cache.h"
 
 namespace Deformers {
 
@@ -41,8 +42,8 @@ static vk::Extent2D SizeOf(const VideoCore::Image& image) {
 }
 
 FrameGenerator::FrameGenerator(const Vulkan::Instance& instance_, Vulkan::Scheduler& scheduler_,
-                               Vulkan::Runtime& runtime_)
-    : instance{instance_}, scheduler{scheduler_}, runtime{runtime_},
+                               Vulkan::Runtime& runtime_, VideoCore::TextureCache& texture_cache_)
+    : instance{instance_}, scheduler{scheduler_}, runtime{runtime_}, texture_cache{texture_cache_},
       result{instance.GetDevice(), instance.GetAllocator()} {}
 
 FrameGenerator::~FrameGenerator() {
@@ -146,15 +147,15 @@ void FrameGenerator::AddScene(const Scene& scene) {
     }
 }
 
-void FrameGenerator::SetPictureWithoutHud(VideoCore::Image& image) {
-    picture_without_hud = &image;
+void FrameGenerator::SetPictureWithoutHud(const VideoCore::Image& image) {
+    picture_without_hud = texture_cache.GetReference(image);
     ++num_pictures;
 }
 
 vk::ImageView FrameGenerator::Generate(VideoCore::Image& picture, vk::Format format) {
     const auto scenes = std::exchange(num_scenes, 0);
     const auto pictures = std::exchange(num_pictures, 0);
-    auto* without_hud = std::exchange(picture_without_hud, nullptr);
+    auto* without_hud = texture_cache.FindImage(std::exchange(picture_without_hud, {}));
     const bool was_continuous = std::exchange(is_continuous, false);
     const auto unorm_format = WithoutSrgb(format);
     if (has_failed || unorm_format == vk::Format::eUndefined) {
@@ -164,7 +165,7 @@ vk::ImageView FrameGenerator::Generate(VideoCore::Image& picture, vk::Format for
         has_failed = !Create(SizeOf(picture));
         return {};
     }
-    if (scenes != 1 || pictures != 1 || SizeOf(*without_hud) != picture_size) {
+    if (scenes != 1 || pictures != 1 || !without_hud || SizeOf(*without_hud) != picture_size) {
         return {};
     }
 

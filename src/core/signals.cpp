@@ -17,6 +17,9 @@
 
 #ifdef _WIN32
 #include <windows.h>
+// Needs the types of the header above.
+#include <dbghelp.h>
+#pragma comment(lib, "dbghelp.lib")
 static constexpr DWORD MS_VC_EXCEPTION = 0x406D1388;
 #else
 #include <csignal>
@@ -33,6 +36,35 @@ void DumpRecentReads();
 namespace Core {
 
 #if defined(_WIN32)
+
+/// Lists the functions that led to a crash, by names if the program has its symbols.
+static void DumpCallStack(CONTEXT context) {
+    const HANDLE process = GetCurrentProcess();
+    SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
+    SymInitialize(process, nullptr, TRUE);
+    STACKFRAME64 frame{};
+    frame.AddrPC = {context.Rip, 0, AddrModeFlat};
+    frame.AddrFrame = {context.Rbp, 0, AddrModeFlat};
+    frame.AddrStack = {context.Rsp, 0, AddrModeFlat};
+    for (u32 depth = 0; depth < 40; ++depth) {
+        if (!StackWalk64(IMAGE_FILE_MACHINE_AMD64, process, GetCurrentThread(), &frame, &context,
+                         nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr) ||
+            frame.AddrPC.Offset == 0) {
+            break;
+        }
+        const u64 address = frame.AddrPC.Offset;
+        IMAGEHLP_MODULE64 module{.SizeOfStruct = sizeof(module)};
+        SymGetModuleInfo64(process, address, &module);
+        alignas(SYMBOL_INFO) std::array<char, sizeof(SYMBOL_INFO) + 256> buffer{};
+        auto* symbol = reinterpret_cast<SYMBOL_INFO*>(buffer.data());
+        symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+        symbol->MaxNameLen = 255;
+        DWORD64 offset = 0;
+        SymFromAddr(process, address, &offset, symbol);
+        LOG_CRITICAL(Debug, "stack {}: {}+{:#x} {}", depth, module.ModuleName,
+                     address - module.BaseOfImage, symbol->Name);
+    }
+}
 
 static LONG WINAPI SignalHandler(EXCEPTION_POINTERS* pExp) noexcept {
     using namespace Libraries::Kernel;
@@ -185,6 +217,7 @@ static LONG WINAPI SignalHandler(EXCEPTION_POINTERS* pExp) noexcept {
                                      q[0], q[1], q[2], q[3]);
                     }
                 };
+                DumpCallStack(*ctx);
                 dump("r15", ctx->R15, 0x300);
                 dump("r13", ctx->R13, 0x340);
                 dump("rbp", ctx->Rbp - 0x120, 0x1c0);

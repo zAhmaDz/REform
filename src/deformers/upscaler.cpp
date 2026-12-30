@@ -17,6 +17,7 @@
 #include "video_core/renderer_vulkan/vk_platform.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
+#include "video_core/texture_cache/texture_cache.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 
 #ifdef DEFORMERS_DLSS
@@ -171,8 +172,8 @@ std::vector<std::string> Upscaler::DeviceExtensions(vk::Instance instance,
 }
 
 Upscaler::Upscaler(const Vulkan::Instance& instance_, Vulkan::Scheduler& scheduler_,
-                   Vulkan::Runtime& runtime_)
-    : instance{instance_}, scheduler{scheduler_}, runtime{runtime_},
+                   Vulkan::Runtime& runtime_, VideoCore::TextureCache& texture_cache_)
+    : instance{instance_}, scheduler{scheduler_}, runtime{runtime_}, texture_cache{texture_cache_},
       scratch_motion{instance.GetDevice(), instance.GetAllocator()},
       scratch_depth{instance.GetDevice(), instance.GetAllocator()},
       motion_pixels{instance.GetDevice(), instance.GetAllocator()} {
@@ -237,7 +238,7 @@ Upscaler::Upscaler(const Vulkan::Instance& instance_, Vulkan::Scheduler& schedul
     pixels_pipeline = create_pipeline(MOTION_PIXELS_COMP);
 
     if (Settings().GeneratesFrames() && FidelityFx::Get()) {
-        generator = std::make_unique<FrameGenerator>(instance, scheduler, runtime);
+        generator = std::make_unique<FrameGenerator>(instance, scheduler, runtime, texture_cache);
     }
 }
 
@@ -328,8 +329,11 @@ void Upscaler::AdjustViewport(vk::Viewport& viewport, vk::Rect2D& scissor, Video
     if (is_scene && writes_depth) {
         scene_size = vk::Extent2D{static_cast<u32>(viewport.width), static_cast<u32>(full_height)};
     }
-    if (is_scene && !std::ranges::contains(depth_images, &depth)) {
-        depth_images.push_back(&depth);
+    if (is_scene) {
+        const auto reference = texture_cache.GetReference(depth);
+        if (!std::ranges::contains(depth_images, reference)) {
+            depth_images.push_back(reference);
+        }
     }
     if (is_copy) {
         return;
@@ -368,6 +372,16 @@ Upscaler::View* Upscaler::FindView(const SceneImages& images, vk::Extent2D scene
     return views.emplace_back(std::move(view)).get();
 }
 
+std::vector<VideoCore::Image*> Upscaler::TakeDepthImages() {
+    std::vector<VideoCore::Image*> images;
+    for (const auto& reference : std::exchange(depth_images, {})) {
+        if (auto* image = texture_cache.FindImage(reference)) {
+            images.push_back(image);
+        }
+    }
+    return images;
+}
+
 vk::Extent2D Upscaler::FindOutputSize(const VideoCore::Image& output) const {
     const auto& full = output.info.size;
     // Find out which part of the image belongs to the view. It is a half in split screen, and
@@ -387,7 +401,7 @@ vk::Extent2D Upscaler::FindOutputSize(const VideoCore::Image& output) const {
 }
 
 bool Upscaler::Upscale(const SceneImages& images) {
-    const auto depths = std::exchange(depth_images, {});
+    const auto depths = TakeDepthImages();
     if (!ready || depths.empty() || scene_size.width == 0) {
         return false;
     }
@@ -430,14 +444,14 @@ bool Upscaler::Upscale(const SceneImages& images) {
     }
     view->is_new = false;
 
-    first_frame_output = nullptr;
+    first_frame_size = vk::Extent2D{};
     finished_image = images.output->info.guest_address;
     finished_scene = scene_size;
     finished_output = output;
 
     // The effects that follow use the motion and depth with the size of the full image.
     if (scene_size != output) {
-        SetViewSize(images.view_constants, output, *images.output);
+        SetViewSize(images.view_constants, output, SizeOf(*images.output));
         UpscaleMotion(*images.motion, scene_size, output);
         for (auto* depth_image : depths) {
             UpscaleDepth(*depth_image, scene_size, output);
@@ -451,7 +465,7 @@ bool Upscaler::Upscale(const SceneImages& images) {
 }
 
 bool Upscaler::UpscaleFirstFrame(VideoCore::Image& color, VideoCore::Image& output_image) {
-    const auto depths = std::exchange(depth_images, {});
+    const auto depths = TakeDepthImages();
     if (!ready || depths.empty() || scene_size.width == 0) {
         return false;
     }
@@ -482,7 +496,7 @@ bool Upscaler::UpscaleFirstFrame(VideoCore::Image& color, VideoCore::Image& outp
     finished_image = output_image.info.guest_address;
     finished_scene = scene_size;
     finished_output = output;
-    first_frame_output = &output_image;
+    first_frame_size = SizeOf(output_image);
     for (auto* depth_image : depths) {
         UpscaleDepth(*depth_image, scene_size, output);
     }
@@ -490,7 +504,7 @@ bool Upscaler::UpscaleFirstFrame(VideoCore::Image& color, VideoCore::Image& outp
 }
 
 void Upscaler::SetViewConstants(VAddr view_constants) {
-    SetViewSize(view_constants, finished_output, *std::exchange(first_frame_output, nullptr));
+    SetViewSize(view_constants, finished_output, std::exchange(first_frame_size, vk::Extent2D{}));
 }
 
 bool Upscaler::CreateDlss([[maybe_unused]] View& view) {
@@ -618,8 +632,7 @@ bool Upscaler::EvaluateFsr(View& view, const SceneImages& images, VideoCore::Ima
 }
 
 void Upscaler::SetViewSize(VAddr view_constants, vk::Extent2D output,
-                           const VideoCore::Image& image) {
-    const auto& full = image.info.size;
+                           vk::Extent2D full) {
     auto* view = reinterpret_cast<ViewSize*>(view_constants + ViewSize::Offset);
     if (std::abs(view->size[0] - finished_scene.width) > 2.0f ||
         std::abs(view->size[1] - finished_scene.height) > 2.0f) {

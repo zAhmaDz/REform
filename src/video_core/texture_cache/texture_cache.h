@@ -194,6 +194,20 @@ public:
         return image;
     }
 
+    /// Remembers an image that may be gone when it's needed.
+    [[nodiscard]] ImageReference GetReference(const Image& image) {
+        return {slot_images.GetSlotId(image), image.image_uid};
+    }
+
+    /// Retrieves the image of a reference, or null if it doesn't exist anymore.
+    [[nodiscard]] Image* FindImage(const ImageReference& reference) {
+        if (!slot_images.IsAllocated(reference.id)) {
+            return nullptr;
+        }
+        auto& image = slot_images[reference.id];
+        return image.image_uid == reference.uid ? &image : nullptr;
+    }
+
     /// Retrieves the image view with the specified id.
     [[nodiscard]] ImageView& GetImageView(ImageId id) {
         return slot_image_views[id];

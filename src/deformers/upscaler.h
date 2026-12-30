@@ -44,7 +44,7 @@ struct ViewSize {
 class Upscaler {
 public:
     explicit Upscaler(const Vulkan::Instance& instance, Vulkan::Scheduler& scheduler,
-                      Vulkan::Runtime& runtime);
+                      Vulkan::Runtime& runtime, VideoCore::TextureCache& texture_cache);
     ~Upscaler();
 
     /// Vulkan extensions that the upscaler needs.
@@ -71,7 +71,7 @@ public:
 
     /// Whether the effects after the first frame of a view still need its new size.
     bool NeedsViewConstants() const {
-        return first_frame_output != nullptr;
+        return first_frame_size.width != 0;
     }
     void SetViewConstants(VAddr view_constants);
 
@@ -93,8 +93,9 @@ private:
 
     View* FindView(const SceneImages& images, vk::Extent2D scene, vk::Extent2D output);
     void NextJitter(size_t evaluated_view);
+    std::vector<VideoCore::Image*> TakeDepthImages();
     vk::Extent2D FindOutputSize(const VideoCore::Image& output) const;
-    void SetViewSize(VAddr view_constants, vk::Extent2D output, const VideoCore::Image& image);
+    void SetViewSize(VAddr view_constants, vk::Extent2D output, vk::Extent2D full);
     void RunMotionShader(vk::Pipeline pipeline, VideoCore::Image& motion,
                          vk::ImageView target_view, vk::Extent2D scene, vk::Extent2D output);
     void ConvertMotion(VideoCore::Image& motion);
@@ -106,6 +107,7 @@ private:
     const Vulkan::Instance& instance;
     Vulkan::Scheduler& scheduler;
     Vulkan::Runtime& runtime;
+    VideoCore::TextureCache& texture_cache;
     bool ready{};
     std::unique_ptr<FrameGenerator> generator;
 
@@ -118,11 +120,11 @@ private:
     VAddr finished_image{};
     vk::Extent2D finished_scene{};
     vk::Extent2D finished_output{};
-    VideoCore::Image* first_frame_output{};
+    vk::Extent2D first_frame_size{}; // of the whole image
 
     // Of the scene drawn at the moment.
     vk::Extent2D scene_size{};
-    std::vector<VideoCore::Image*> depth_images;
+    std::vector<VideoCore::ImageReference> depth_images;
 
     VideoCore::UniqueImage scratch_motion;
     VideoCore::UniqueImage scratch_depth;
