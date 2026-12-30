@@ -6,6 +6,7 @@
 #include <fmt/ranges.h>
 
 #include "common/assert.h"
+#include "deformers/command_thread.h"
 #include "common/debug.h"
 #include "common/types.h"
 #include "imgui/renderer/imgui_core.h"
@@ -754,6 +755,7 @@ bool Instance::CreateDevice() {
     device = std::move(dev);
 
     VULKAN_HPP_DEFAULT_DISPATCHER.init(*device);
+    Deformers::CommandThread::Install();
 
     graphics_queue = device->getQueue(queue_family_index, 0);
     present_queue = device->getQueue(queue_family_index, 0);

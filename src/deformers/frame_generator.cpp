@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "common/logging/log.h"
+#include "deformers/command_thread.h"
 #include "deformers/frame_generator.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
@@ -140,6 +141,7 @@ void FrameGenerator::AddScene(const Scene& scene) {
     prepare.viewSpaceToMetersFactor = 1.0f;
     prepare.depth = scene.depth;
     prepare.motionVectors = scene.motion;
+    CommandThread::Drain();
     const auto error = FidelityFx::Get()->Dispatch(&context, &prepare.header);
     if (error != FFX_API_RETURN_OK) {
         LOG_ERROR(Render_Vulkan, "FSR frame generation can't use the scene: {}", error);

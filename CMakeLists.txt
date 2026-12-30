@@ -939,6 +939,8 @@ set(COMMON src/common/logging/classes.cpp
            src/deformers/profile.h
            src/deformers/fidelity_fx.cpp
            src/deformers/fidelity_fx.h
+           src/deformers/command_thread.cpp
+           src/deformers/command_thread.h
            src/deformers/upscaler.cpp
            src/deformers/upscaler.h
            src/common/multi_level_page_table.h

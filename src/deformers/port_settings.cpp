@@ -63,6 +63,7 @@ PortSettings Load(bool allow_upscaler = true) {
     read("window_width", s.window_width);
     read("window_height", s.window_height);
     read("vsync", s.vsync);
+    read("command_thread", s.command_thread);
     read("show_fps", s.show_fps);
     read("volume", s.volume);
     read("player_name", s.player_name);
@@ -72,6 +73,7 @@ PortSettings Load(bool allow_upscaler = true) {
     read("frame_log", s.frame_log);
     read("gpu_checkpoints", s.gpu_checkpoints);
     read("test_gamepads", s.test_gamepads);
+    read("test_random", s.test_random);
     read("test_mouse", s.test_mouse);
     read("test_frame_generation", s.test_frame_generation);
     read("keyboard_player", s.keyboard_player);
@@ -137,6 +139,7 @@ constexpr u32 ClearTexture = 0x6ba810;        // clears the memory of a new text
 constexpr u32 QualityPresetPro = 0x869e74;
 constexpr u32 QualityPresetBase = 0x869ea8;
 constexpr u32 RenderPoolSizes = 0x82c660;     // sizes of four pools of render targets
+constexpr u32 ScriptRandom = 0x3dc0e5;       // gets a random number for a script
 constexpr u32 LastRenderPoolSize = 0x6870a1;  // immediate with the size of the fifth
 constexpr u32 StreamingBudgetLoad = 0x35cf06; // subtracts the memory only used on the Pro
 constexpr u32 DisplayOptions = 0xe33420; // min_fps, dynres, dynsim, max_fps
@@ -446,6 +449,15 @@ void ApplyToGame(u8* image, u64 image_size) {
     patch.Write32(StreamingBudgetLoad + 3, 0u - ExtraMemoryMiB() * MiB);
     constexpr std::array<u8, 4> nops{0x90, 0x90, 0x90, 0x90};
     patch.Write(StreamingBudgetLoad + 0x22, nops);
+
+    if (s.test_random >= 0.0f) {
+        ASSERT(patch.Matches(ScriptRandom, {0x23, 0x8c, 0x83})); // and ecx, [rbx + rax * 4 + 0x9c0]
+        // mov ecx, value; nop
+        std::vector<u8> value{0xb9};
+        Append32(value, static_cast<u32>(std::min(s.test_random, 0.999f) * 0x800000));
+        value.resize(7, 0x90);
+        patch.Write(ScriptRandom, value);
+    }
 
     if (s.unlock_everything) {
         // Searches for an item in the list of the ones that the player has. Jump to the code for

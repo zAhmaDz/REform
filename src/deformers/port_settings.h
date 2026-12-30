@@ -37,6 +37,10 @@ struct PortSettings {
     bool frame_log = false;
     // Notes every step on the GPU, to find the one that lost the device.
     bool gpu_checkpoints = false;
+    // Record Vulkan commands on another processor core.
+    bool command_thread = true;
+    // Instead of the random numbers of scripts if not negative, to always play on the same map.
+    float test_random = -1.0f;
     // Number of gamepads to simulate, to test split screen.
     u32 test_gamepads = 0;
     // Screenshots consist of two frames and the generated one between them.

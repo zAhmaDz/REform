@@ -10,6 +10,7 @@
 #include "common/path_util.h"
 #include "deformers/fidelity_fx.h"
 #include "deformers/port_settings.h"
+#include "deformers/command_thread.h"
 #include "deformers/upscaler.h"
 #include "video_core/host_shaders/motion_pixels_comp.h"
 #include "video_core/host_shaders/upscale_motion_comp.h"
@@ -570,6 +571,7 @@ bool Upscaler::CreateDlss([[maybe_unused]] View& view) {
                                 NVSDK_NGX_DLSS_Feature_Flags_MVLowRes |
                                 NVSDK_NGX_DLSS_Feature_Flags_AutoExposure,
     };
+    CommandThread::Drain();
     const auto result =
         NGX_VULKAN_CREATE_DLSS_EXT1(instance.GetDevice(), scheduler.CommandBuffer(), 1, 1,
                                     &view.handle, view.parameters, &create);
@@ -601,6 +603,7 @@ bool Upscaler::EvaluateDlss([[maybe_unused]] View& view, [[maybe_unused]] const 
         .InMVScaleX = -1024.0f,
         .InMVScaleY = -1024.0f,
     };
+    CommandThread::Drain();
     const auto result = NGX_VULKAN_EVALUATE_DLSS_EXT(scheduler.CommandBuffer(), view.handle,
                                                      view.parameters, &eval);
     if (NVSDK_NGX_FAILED(result)) {
@@ -658,6 +661,7 @@ bool Upscaler::EvaluateFsr(View& view, const SceneImages& images, VideoCore::Ima
     dispatch.cameraFar = camera.far_plane;
     dispatch.cameraFovAngleVertical = camera.VerticalFieldOfView();
     dispatch.viewSpaceToMetersFactor = 1.0f;
+    CommandThread::Drain();
     const auto result = FidelityFx::Get()->Dispatch(&view.fsr, &dispatch.header);
     if (result != FFX_API_RETURN_OK) {
         LOG_ERROR(Render_Vulkan, "FSR failed: {}", result);

@@ -4,6 +4,7 @@
 #include <boost/preprocessor/stringize.hpp>
 
 #include "common/assert.h"
+#include "deformers/command_thread.h"
 #include "common/debug.h"
 #include "common/polyfill_thread.h"
 #include "common/scope_exit.h"
@@ -124,6 +125,7 @@ void Liverpool::ProcessCommands() {
 void Liverpool::Process(std::stop_token stoken) {
     Common::SetCurrentThreadName("shadPS4:GpuCommandProcessor");
     gpu_id = std::this_thread::get_id();
+    Deformers::CommandThread::AttachThread();
 #ifdef __linux__
     gpu_tid = gettid();
 #endif
