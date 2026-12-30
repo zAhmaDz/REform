@@ -322,14 +322,17 @@ partial class Launcher {
         add.KeyDown += (s, e) => { if (e.Key == Key.Enter) adding(); }; add.Width = 220;
         page.Children.Add(Card(Sides(Stack(Text("Add a friend", 15, true), wrong), (FrameworkElement)Row(add, MakeButton("Add", "Small", adding)))));
         AddDirect();
-        ShowOptions(new[] { Switch("Open my router while I host", "Lets friends from the internet in. The game closes it again. Turn it off if you have opened UDP port 47017 yourself.", "open_router") });
+        ShowOptions(new[] {
+            new Option("Players on this PC", "They press the Menu button of their gamepad in the main menu. The lobby opens when all of them are in.",
+                new Choice("1", "sofa_players", 1), new Choice("2", "sofa_players", 2), new Choice("3", "sofa_players", 3), new Choice("4", "sofa_players", 4)),
+            Switch("Open my router while I host", "Lets friends from the internet in. The game closes it again. Turn it off if you have opened UDP port 47017 yourself.", "open_router") });
         var off = MakeButton("Go offline", "Small", () => { online.StopHosting(); online.StopSearch(); online.Enabled = false; online.Save(); ShowFriends(); }); off.HorizontalAlignment = HorizontalAlignment.Left; off.Margin = new Thickness(0, 0, 0, 10); page.Children.Add(off);
 
         refreshOnline = () => {
             bool hosting = online.Hosting;
             host.Content = "Host a match"; host.IsEnabled = game == null; name.IsEnabled = !hosting; hostBlob.Child = new BlobView(58, online.Me);
-            hostTitle.Text = hosting ? "Your lobby is open" : "Start a lobby for your friends";
-            hostText.Text = !hosting ? "You choose the map and mode, they join from their launcher. Windows may ask once whether to allow it: say yes." :
+            hostTitle.Text = opening ? "The game is starting" : hosting ? "Your lobby is open" : "Start a lobby for your friends";
+            hostText.Text = opening ? "Friends can see your lobby as soon as it is open." : !hosting ? "You choose the map and mode, they join from their launcher. Windows may ask once whether to allow it: say yes." :
                 online.Problem ?? (online.Announced ? "Friends can see it now. " + (online.Guests > 0 ? online.Guests + (online.Guests == 1 ? " friend is" : " friends are") + " knocking. " : "") + "Keep this launcher open while you play." : "Telling the address book where you are...");
             list.Children.Clear();
             foreach (var friend in online.Friends.OrderByDescending(f => f.Hosting).ThenBy(f => f.Name)) {
@@ -382,12 +385,32 @@ partial class Launcher {
         if (!File.Exists(GameFile)) { CheckFiles(); return; }
         settings["online_host"] = how == "host"; settings["online_upnp"] = how == "host" && !IsSetTo("open_router", false);
         settings["online_join"] = how == "join" ? address ?? friend.Address : "";
+        settings["online_players"] = how == "local" ? 1 : settings["sofa_players"];
+        string log = Path.Combine(UserFolder, "log", "online.txt");
+        try { File.Delete(log); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         TrySave();
         try {
             game = Process.Start(new ProcessStartInfo(GameExe) { WorkingDirectory = Root, UseShellExecute = false });
         } catch (System.ComponentModel.Win32Exception e) { Status("The game could not be started: " + e.Message); return; }
-        if (how == "host") online.StartHosting(); else if (friend != null) online.Knock(friend);
+        if (how == "host") HostWhenOpen(game, log); else if (friend != null) online.Knock(friend);
         online.StopSearch(); Watch(); window.WindowState = WindowState.Minimized;
+    }
+
+    bool opening;
+
+    /// Friends only see the match when the game has its lobby open.
+    void HostWhenOpen(Process process, string log) {
+        opening = true;
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        timer.Tick += (s, e) => {
+            if (game != process) { timer.Stop(); opening = false; return; }
+            try {
+                using (var reader = new StreamReader(new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)))
+                    if (!reader.ReadToEnd().Contains("The lobby is open")) return;
+            } catch (IOException) { return; } catch (UnauthorizedAccessException) { return; }
+            timer.Stop(); opening = false; online.StartHosting();
+        };
+        timer.Start();
     }
 
     void Watch() {
@@ -504,7 +527,7 @@ partial class Launcher {
         var logo = Picture(Resource("deformers.png")); Find<Image>("Logo").Source = logo; window.Icon = logo;
         Outfits.LoadItems(Resource("items.txt")); ShowArt();
 
-        var defaults = new Choice("", "window_mode", "borderless", "vsync", false, "show_fps", false, "volume", 100, "player_name", "Player", "detailed_log", false, "button_icons", "xbox", "keyboard_player", false, "upscaler", "off", "upscaler_mode", "quality", "frame_generation", "off", "unlock_everything", true, "open_router", true);
+        var defaults = new Choice("", "window_mode", "borderless", "vsync", false, "show_fps", false, "volume", 100, "player_name", "Player", "detailed_log", false, "button_icons", "xbox", "keyboard_player", false, "upscaler", "off", "upscaler_mode", "quality", "frame_generation", "off", "unlock_everything", true, "open_router", true, "sofa_players", 1);
         Load();
         foreach (var p in defaults.Values.Concat(Presets[1].Values).Concat(Native().Values).Concat(new[] { new KeyValuePair<string, object>("fps_limit", 0) }))
             if (!settings.ContainsKey(p.Key)) settings[p.Key] = p.Value;

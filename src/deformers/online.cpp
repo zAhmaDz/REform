@@ -56,6 +56,7 @@ static Function* GameFunction(u32 offset) {
 }
 
 constexpr u32 LocalPlayers = 0xe43160;
+constexpr u32 NumLocalPlayers = 0xe43180;
 constexpr size_t MaxLocalPlayers = 4;
 
 /// State of the game client.
@@ -82,7 +83,7 @@ struct Client {
     }
 };
 
-enum class Connection : s32 { Connecting, Connected, Entered };
+enum class Connection : s32 { Connecting, Connected, Entered, Match };
 
 static std::ofstream& Log() {
     static std::ofstream file{Common::FS::GetUserPath(Common::FS::PathType::LogDir) /
@@ -243,9 +244,16 @@ void SetOnlineSocket(s32 socket) {
     }
 }
 
+static std::atomic<bool> has_opened{};
+
 bool IsStrayPacket(s32 socket, const void* data, s64 size) {
     if (socket != lobby_socket) {
         return false;
+    }
+    // Friends who knock while the host still is in the menu would be let into nothing, and lose
+    // that connection when the lobby opens.
+    if (Settings().online_host && !has_opened) {
+        return true;
     }
     if (size < 8) {
         return true;
@@ -296,7 +304,6 @@ static void PS4_SYSV_ABI OnUpdateClient(void* client) {
     static s32 last_connection = -1;
     static bool has_asked = false;
     static bool has_entered = false;
-    static bool has_opened = false;
     static double state_time = 0.0;
 
     NamePlayers();
@@ -318,7 +325,12 @@ static void PS4_SYSV_ABI OnUpdateClient(void* client) {
         last_connection = connection;
         Note("Connection {}", connection);
     }
-    has_entered |= connection >= static_cast<s32>(Connection::Entered) && connection <= 3;
+    // Others on the same sofa can only join in the menu, so it waits for them.
+    if (At<u64>(game_image, NumLocalPlayers) < Settings().online_players) {
+        state_time = Seconds();
+    }
+    has_entered |= connection == static_cast<s32>(Connection::Entered) ||
+                   connection == static_cast<s32>(Connection::Match);
 
     static const Host host = ParseHost(Settings().online_join);
     if (host.address.port != 0) {
@@ -335,8 +347,8 @@ static void PS4_SYSV_ABI OnUpdateClient(void* client) {
     } else if (Settings().online_host) {
         if (state == ClientState::Menu && !has_opened && Seconds() - state_time > 2.0) {
             has_opened = true;
-            Note("Opening the lobby");
             OpenOwnLobby(client);
+            Note("The lobby is open"); // the launcher looks for this
         }
         GreetGuests();
     }

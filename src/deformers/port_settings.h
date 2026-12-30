@@ -77,6 +77,8 @@ struct PortSettings {
     bool online_host = false;
     /// Asks the router to let friends from the internet through to the lobby.
     bool online_upnp = false;
+    /// Players of this copy to wait for in the menu, before opening or entering a lobby.
+    u32 online_players = 1;
     /// Address of the host to play with, like 192.168.1.2:47017.
     std::string online_join;
 
