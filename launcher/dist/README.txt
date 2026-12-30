@@ -11,6 +11,11 @@ FIRST START
   copy of the game: the PS4 package and its 1.05 update package. Unpacking
   takes about two minutes and 7 GB.
 
+UPDATES
+  The launcher tells you when there is a new version. Press "Update now", the
+  rest happens by itself. Your "game" and "user" folders are not touched.
+  To stop it from asking GitHub, turn off "Look for updates" on the Game page.
+
 KEYS
   Mouse         look, menus               Left mouse    shoot
   WASD          move                      Right mouse   charge

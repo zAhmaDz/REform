@@ -41,6 +41,13 @@ amd_fidelityfx_vk.dll   for FSR: PrebuiltSignedDLL in AMD's FidelityFX SDK 1.1.4
 
 Start the launcher, and press **SET UP** to unpack your own game packages.
 
+## Making a release
+
+The launcher looks at the newest release of this repository. For it to work:
+
+- Raise `AssemblyVersion` in `launcher/Updater.cs`, and use the same number for the tag, like `v1.2.0`.
+- Attach the zip as `REform-windows-x64.zip`, with everything in a folder `REform`. It must not have a `game` or `user` folder.
+
 ## NVIDIA DLSS
 
 The program works without it. To have DLSS as well, build the small library in `dlss_bridge`:

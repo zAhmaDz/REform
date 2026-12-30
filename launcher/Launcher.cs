@@ -222,6 +222,7 @@ partial class Launcher {
     static Option[] GameOptions() {
         return new[] {
             new Option("Volume", "", Enumerable.Range(0, 11).Select(i => new Choice(i * 10 + " %", "volume", i * 10)).ToArray()),
+            Switch("Look for updates", "Asks GitHub when the launcher starts. Nothing is installed without you.", "check_updates"),
             Switch("Detailed log", "Slower. Only for finding problems.", "detailed_log"),
         };
     }
@@ -238,10 +239,13 @@ partial class Launcher {
         }
         // Two launchers of the same folder would overwrite each other's settings.
         bool first; string name = "DeformersLauncher " + Root.ToLowerInvariant().Replace('\\', '/');
-        using (new Mutex(true, name, out first)) {
+        bool updated = args.Contains("--updated");
+        using (var mutex = new Mutex(true, name, out first)) {
+            // The launcher that installed an update closes while this one starts.
+            if (updated && !first) try { first = mutex.WaitOne(20000); } catch (AbandonedMutexException) { first = true; }
             // The search for friends starts before the window runs, and has to come back to this thread.
             SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
-            if (first) new Launcher().Run(args.Length > 0 ? args[0] : "play");
+            if (first) new Launcher().Run(args.Length > 0 && !updated ? args[0] : "play", updated);
             else MessageBox.Show("The launcher is already open.", "REform");
         }
     }

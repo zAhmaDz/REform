@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -202,6 +203,7 @@ partial class Launcher {
         Action<string, string, Action> link = (name, about, open) => page.Children.Add(Card(Sides(Stack(Text(name, 15, true), Text(about, 12.5, false, true)), MakeButton("Open", "Small", open))));
         link("Screenshots", "F12 takes one while you play.", () => OpenFolder(Path.Combine(UserFolder, "screenshots")));
         link("Game folder", "Everything of the port is in this one folder. Your outfits and settings are in user.", () => OpenFolder(Root));
+        page.Children.Add(UpdateCard());
         page.Children.Add(MadeBy());
         page.Children.Add(Text("An unofficial fan project. Deformers was made by Ready at Dawn. This launcher contains no parts of the game, you need your own copy. With NVIDIA DLSS and AMD FidelityFX. NVIDIA, GeForce RTX and DLSS are trademarks of NVIDIA Corporation.", 12, false, true));
     }
@@ -253,7 +255,7 @@ partial class Launcher {
     }
 
     void ShowPlay() {
-        Header("", ""); page.Children.Add(Hero());
+        Header("", ""); if (release != null) page.Children.Add(UpdateCard()); page.Children.Add(Hero());
 
         var row = new UniformGrid { Rows = 1, Margin = new Thickness(-6, 0, -6, 14) };
         Action<string, string, string, Action> add = (icon, name, about, open) => {
@@ -398,18 +400,20 @@ partial class Launcher {
         bool ready = File.Exists(GameExe) && File.Exists(GameFile);
         bool setup = File.Exists(GameExe) && !File.Exists(GameFile);
         var button = Find<Button>("PlayButton");
-        button.Content = unpacking != null ? "CANCEL" : setup ? "SET UP" : game != null ? "PLAYING" : "PLAY";
-        button.IsEnabled = (ready || setup) && game == null;
-        if (unpacking != null) return;
+        button.Content = unpacking != null || updating != null ? "CANCEL" : setup ? "SET UP" : game != null ? "PLAYING" : "PLAY";
+        button.IsEnabled = updating != null ? !installing : (ready || setup) && game == null;
+        if (unpacking != null || updating != null) return;
         if (game != null) Status("The game is running."); else if (!File.Exists(GameExe)) Status("Deformers.exe is missing next to the launcher."); else if (!ready) Status("First, unpack your copy of the game.");
     }
 
     void MainButton() {
-        if (unpacking != null) unpacking.Cancel(); else if (File.Exists(GameFile)) Launch("local", null); else SetUp(null, null);
+        if (installing) return;
+        if (unpacking != null) unpacking.Cancel(); else if (updating != null) updating.Cancel(); else if (File.Exists(GameFile)) Launch("local", null); else SetUp(null, null);
     }
 
     void Launch(string how, Friend friend, string address = null) {
         if (game != null) { Status("The game is already running."); return; }
+        if (updating != null) { Status("Wait for the update, or cancel it."); return; }
         if (!File.Exists(GameFile)) { CheckFiles(); return; }
         settings["online_host"] = how == "host"; settings["online_upnp"] = how == "host" && !IsSetTo("open_router", false);
         settings["online_join"] = how == "join" ? address ?? friend.Address : "";
@@ -460,6 +464,60 @@ partial class Launcher {
         }
     }
 
+    // ---- Updates ----
+
+    readonly Updater updater = new Updater(Root, Assembly.GetExecutingAssembly().Location, Environment.GetEnvironmentVariable("REFORM_UPDATE_TEST"));
+    Updater.Release release;
+    CancellationTokenSource updating;
+    bool installing, looking;
+    string updateNote;
+
+    Border UpdateCard() {
+        string title = release == null ? "REform " + Updater.Name(Updater.Current) : "REform " + Updater.Name(release.Version) + " is here";
+        string about = release == null ? updateNote ?? "Updates of the port come from its GitHub page." : string.Format("You have {0}. {1:0} MB, your game, settings and blobs stay as they are.", Updater.Name(Updater.Current), release.Size / 1e6);
+        Button main = MakeButton(release == null ? "Check for updates" : "Update now", release == null ? "Small" : "Main", () => { if (release == null) LookForUpdate(true); else Update(); });
+        main.IsEnabled = !looking && updating == null;
+        var news = MakeButton(release == null ? "All versions" : "What's new", "Small", () => OpenSite(release == null ? Updater.Page : Updater.Page + "/tag/" + release.Tag));
+        var card = Card(Sides(Stack(Text(title, 15, true), Text(about, 12.5, false, true)), (FrameworkElement)Row(news, main)));
+        if (release != null) card.BorderBrush = Look("Yellow");
+        return card;
+    }
+
+    /// Shows the page again if the card on it has changed.
+    void ShowUpdate() { if (shown == "play" || shown == "game") { var scroll = Find<ScrollViewer>("Scroll"); double at = scroll.VerticalOffset; Go(shown); scroll.ScrollToVerticalOffset(at); } }
+
+    async void LookForUpdate(bool asked) {
+        if (looking || updating != null) return;
+        looking = true; if (asked) { updateNote = "Looking..."; ShowUpdate(); }
+        try { release = await Task.Run(() => updater.Check()); updateNote = "This is the newest version."; }
+        catch (UpdateException e) { updateNote = asked ? e.Message : null; }
+        looking = false; if (asked || release != null) ShowUpdate();
+    }
+
+    async void Update() {
+        if (updating != null || release == null) return;
+        if (game != null) { Status("Close the game first, then update."); return; }
+        if (unpacking != null) { Status("Wait until your game is unpacked."); return; }
+        updating = new CancellationTokenSource(); ShowUpdate(); CheckFiles();
+        var bar = Find<ProgressBar>("Progress"); bar.Value = 0; bar.Visibility = Visibility.Visible;
+        double part = 0; string result = null; bool done = false;
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        timer.Tick += (s, e) => { if (!installing) { bar.Value = part; Status(string.Format("Downloading the update, {0:0} %", part * 100)); } };
+        timer.Start();
+        try {
+            await Task.Run(() => updater.Download(release, p => part = p, updating.Token));
+            installing = true; CheckFiles(); Status("Installing the update.");
+            await Task.Run(() => updater.Install()); done = true;
+            Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, "--updated") { WorkingDirectory = Root, UseShellExecute = false });
+        } catch (OperationCanceledException) { result = "Canceled. You still have " + Updater.Name(Updater.Current) + "."; }
+        catch (UpdateException e) { result = e.Message; }
+        catch (System.ComponentModel.Win32Exception) { result = "The update is installed. Close the launcher and start it again."; }
+        timer.Stop(); bar.Visibility = Visibility.Collapsed; installing = false; updating = null;
+        if (done && result == null) { window.Close(); return; }
+        if (done) release = null;
+        CheckFiles(); ShowUpdate(); Status(result);
+    }
+
     // ---- First start ----
 
     CancellationTokenSource unpacking;
@@ -470,6 +528,7 @@ partial class Launcher {
     }
 
     async void SetUp(string basePkg, string updatePkg) {
+        if (updating != null) return;
         if (basePkg == null) basePkg = Pick("Choose your Deformers game package");
         if (basePkg == null) return;
         if (updatePkg == null) updatePkg = Pick("Choose the 1.05 update package");
@@ -557,13 +616,16 @@ partial class Launcher {
         };
     }
 
-    void Run(string startPage) {
+    void Run(string startPage, bool updated) {
+        bool undone = false;
+        try { undone = updater.Recover(); } catch (Exception e) { if (!(e is IOException || e is UnauthorizedAccessException)) throw; MessageBox.Show("An interrupted update could not be undone. Close the game and start the launcher again.\n\n" + e.Message, "REform"); return; }
+        Task.Run(() => updater.Clean());
         window = (Window)XamlReader.Load(Resource("MainWindow.xaml"));
         page = Find<StackPanel>("Page");
         Find<Image>("Logo").Source = Picture(Resource("logo.png")); window.Icon = Picture(Resource("deformers.png"));
         Outfits.LoadItems(Resource("items.txt")); ShowArt();
 
-        var defaults = new Choice("", "window_mode", "borderless", "vsync", false, "show_fps", false, "volume", 100, "player_name", "Player", "detailed_log", false, "button_icons", "xbox", "keyboard_player", false, "upscaler", "off", "upscaler_mode", "quality", "frame_generation", "off", "unlock_everything", true, "open_router", true, "sofa_players", 1);
+        var defaults = new Choice("", "window_mode", "borderless", "vsync", false, "show_fps", false, "volume", 100, "player_name", "Player", "detailed_log", false, "button_icons", "xbox", "keyboard_player", false, "upscaler", "off", "upscaler_mode", "quality", "frame_generation", "off", "unlock_everything", true, "check_updates", true, "open_router", true, "sofa_players", 1);
         Load();
         foreach (var p in defaults.Values.Concat(Presets[1].Values).Concat(Native().Values).Concat(new[] { new KeyValuePair<string, object>("fps_limit", 0) }))
             if (!settings.ContainsKey(p.Key)) settings[p.Key] = p.Value;
@@ -588,11 +650,14 @@ partial class Launcher {
         };
         window.Closing += (s, e) => {
             if (online.Hosting && game != null && MessageBox.Show(window, "Friends can't find your lobby anymore if you close the launcher. Close it?", "REform", MessageBoxButton.YesNo) != MessageBoxResult.Yes) { e.Cancel = true; return; }
-            if (unpacking != null) unpacking.Cancel();
+            if (installing) { e.Cancel = true; return; }
+            if (unpacking != null) unpacking.Cancel(); if (updating != null) updating.Cancel();
             online.Dispose();
         };
         window.Activated += (s, e) => CheckFiles();
         CheckFiles(); FindGame();
+        if (updated) Status("Updated to " + Updater.Name(Updater.Current) + "."); else if (undone) Status("The update was interrupted, the old version is back.");
+        if (IsSetTo("check_updates", true)) LookForUpdate(false);
         TakePictures();
         new Application().Run(window);
     }

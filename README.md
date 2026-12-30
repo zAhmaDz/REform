@@ -80,6 +80,12 @@ Packages that are still locked to a console can't be opened, and this project do
 
 Windows may warn about an unknown publisher, because the program isn't signed. If you don't want to trust the download, [build it yourself](docs/BUILDING.md).
 
+### Updates
+
+When there is a new version, the launcher shows it on its first page. Press **Update now** and it downloads, checks and installs it, then starts again. Your game, settings and blobs stay as they are. You can turn the look for updates off on the **Game** page.
+
+Versions 1.0 and 1.1 can't do this yet: unpack the newest zip over your old folder once.
+
 ### Keys
 
 | Key | Does | Key | Does |
@@ -114,7 +120,7 @@ Turn on **Detailed log** on the Game page of the launcher, make it happen again,
 
 | Folder | What it is |
 |---|---|
-| [`launcher`](launcher) | The launcher (C#, WPF): settings, friends, outfits, unpacking |
+| [`launcher`](launcher) | The launcher (C#, WPF): settings, friends, outfits, unpacking, updates |
 | [`src/deformers`](src/deformers) | Everything made for this game: upscalers, frame generation, online, input, outfits |
 | [`src`](src) | The PS4 runtime and the Vulkan renderer, from shadPS4 with changes |
 | [`dlss_bridge`](dlss_bridge) | A small library of its own that talks to NVIDIA DLSS (MIT licence) |
