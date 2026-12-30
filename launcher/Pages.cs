@@ -338,7 +338,7 @@ partial class Launcher {
             foreach (var friend in online.Friends.OrderByDescending(f => f.Hosting).ThenBy(f => f.Name)) {
                 var f = friend; var join = MakeButton("Join", f.Hosting ? "Main" : "Small", () => Launch("join", f)); join.IsEnabled = f.Hosting && game == null; AutomationProperties.SetName(join, "Join " + f.Name);
                 var remove = MakeButton("\uE711", "Small", () => online.Remove(f)); remove.FontFamily = Icons; remove.FontSize = 12; remove.Padding = new Thickness(12, 11, 12, 11); remove.ToolTip = "Remove from the list"; AutomationProperties.SetName(remove, "Remove " + f.Name);
-                var words = Stack(Text(f.Name, 16, true), Text(!f.Hosting ? "Not hosting" : f.Home != null ? "Hosting in your home network" : "Hosting now", 12.5, false, true)); if (f.Hosting) ((TextBlock)words.Children[1]).Foreground = Look("Yellow");
+                var words = Stack(Text(f.Name, 16, true), Text(!f.Hosting ? "Not hosting" : f.Home != null ? "Hosting in your home network" : f.BehindRouter ? "On your internet connection, but behind another router. If you can't get in, host yourself and let them join" : "Hosting now", 12.5, false, true)); if (f.Hosting) ((TextBlock)words.Children[1]).Foreground = Look("Yellow");
                 words.Margin = new Thickness(14, 0, 0, 0); words.VerticalAlignment = VerticalAlignment.Center;
                 list.Children.Add(Card(Sides((FrameworkElement)Row(new BlobView(46, f.Name, !f.Hosting), words), (FrameworkElement)Row(join, remove)), new Thickness(20, 11, 20, 11)));
             }

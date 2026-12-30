@@ -18,6 +18,10 @@ class Friend {
     /// Where the lobby of this friend is, or null if there is none.
     public IPEndPoint Home, Internet;
     public bool Hosting { get { return Home != null || Internet != null; } }
+    /// Uses the same internet connection, but can't be reached from here.
+    public bool BehindRouter;
+    /// Home was found around the router of this home, where broadcasts don't get.
+    public bool Outer;
     /// As the game expects it: address/address in the same home.
     public string Address { get { return Home == null ? Internet.ToString() : (Internet ?? Home) + "/" + Home.Address; } }
 }
@@ -190,13 +194,22 @@ class Online : IDisposable {
             if (friends.Length > 0) {
                 var home = await Task.Run(() => CallHome(friends.Select(f => f.Name).ToArray()));
                 if (stop.IsCancellationRequested) return;
-                foreach (var f in friends) { IPEndPoint at; f.Home = home.TryGetValue(f.Name.ToLowerInvariant(), out at) ? at : null; }
+                foreach (var f in friends) { IPEndPoint at; if (home.TryGetValue(f.Name.ToLowerInvariant(), out at)) { f.Home = at; f.Outer = false; } else if (!f.Outer) f.Home = null; }
                 Changed();
                 bool works = false;
                 await Task.WhenAll(friends.Select(async f => {
                     try { var found = await Look("host", f.Name); f.Internet = found.FirstOrDefault(); works = true; } catch (IOException) { f.Internet = null; }
                 }));
                 if (stop.IsCancellationRequested) return;
+                // Few routers let a call to their own address back in, so these have to be found at home.
+                var near = friends.Where(f => (f.Home == null || f.Outer) && f.Internet != null && f.Internet.Address.Equals(Book().PublicAddress)).ToArray();
+                foreach (var f in friends.Where(f => f.Outer && !near.Contains(f))) { f.Outer = false; f.Home = null; }
+                if (near.Length > 0) {
+                    home = await Task.Run(() => CallHome(near.Select(f => f.Name).ToArray(), OuterNetworks()));
+                    if (stop.IsCancellationRequested) return;
+                    foreach (var f in near) { IPEndPoint at; f.Home = home.TryGetValue(f.Name.ToLowerInvariant(), out at) ? at : null; f.Outer = f.Home != null; }
+                }
+                foreach (var f in friends) f.BehindRouter = near.Contains(f) && f.Home == null;
                 if (!Hosting) Problem = works ? null : "Can't look for friends on the internet right now. Friends in your home still show up.";
                 Changed();
             }
@@ -213,15 +226,32 @@ class Online : IDisposable {
             }
     }
 
-    static Dictionary<string, IPEndPoint> CallHome(string[] names) {
+    /// A second router at home hides the network around it from broadcasts, so everybody there is called
+    /// one by one. Only for home networks: the ones further out belong to the internet provider.
+    static IPAddress[] OuterNetworks() {
+        var own = Neighbours().Select(a => a.ToString()).ToArray(); var result = new List<IPAddress>();
+        using (var ping = new Ping())
+            for (int hop = 1; hop <= 3; hop++) {
+                byte[] at;
+                try { var reply = ping.Send("1.1.1.1", 700, new byte[8], new PingOptions(hop, true)); if (reply.Status != IPStatus.TtlExpired || reply.Address == null) break; at = reply.Address.GetAddressBytes(); }
+                catch (PingException) { break; }
+                if (at[0] != 192 || at[1] != 168) break;
+                if (own.Contains("192.168." + at[2] + ".255")) continue;
+                for (int i = 1; i < 255; i++) result.Add(new IPAddress(new byte[] { 192, 168, at[2], (byte)i }));
+            }
+        return result.ToArray();
+    }
+
+    static Dictionary<string, IPEndPoint> CallHome(string[] names, IPAddress[] others = null) {
         var found = new Dictionary<string, IPEndPoint>();
         using (var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp)) {
             socket.EnableBroadcast = true; socket.ReceiveTimeout = 200;
             socket.IOControl(-1744830452, new byte[4], null);
             socket.Bind(new IPEndPoint(IPAddress.Any, 0));
-            var to = Neighbours().Distinct().ToArray();
-            foreach (var name in names) foreach (var address in to)
-                try { socket.SendTo(Encoding.ASCII.GetBytes("deformers where " + name), new IPEndPoint(address, CallPort)); } catch (SocketException) { }
+            var to = others ?? Neighbours().Distinct().ToArray(); int calls = 0;
+            // Twice, as the first call to a computer can get lost while the router looks for it.
+            for (int round = 0; round < (others == null ? 1 : 2); round++) foreach (var name in names) foreach (var address in to)
+                try { if (++calls % 32 == 0) Thread.Sleep(10); socket.SendTo(Encoding.ASCII.GetBytes("deformers where " + name), new IPEndPoint(address, CallPort)); } catch (SocketException) { }
             var buffer = new byte[256]; var end = DateTime.UtcNow.AddSeconds(1);
             while (DateTime.UtcNow < end) {
                 EndPoint from = new IPEndPoint(IPAddress.Any, 0);

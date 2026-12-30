@@ -238,6 +238,8 @@ partial class Launcher {
         // Two launchers of the same folder would overwrite each other's settings.
         bool first; string name = "DeformersLauncher " + Root.ToLowerInvariant().Replace('\\', '/');
         using (new Mutex(true, name, out first)) {
+            // The search for friends starts before the window runs, and has to come back to this thread.
+            SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
             if (first) new Launcher().Run(args.Length > 0 ? args[0] : "play");
             else MessageBox.Show("The launcher is already open.", "Deformers");
         }
