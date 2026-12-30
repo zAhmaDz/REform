@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <vector>
 #include <cmrc/cmrc.hpp>
 #include <xxhash.h>
 
 #include "common/logging/log.h"
+#include "core/kernel/kernel.h"
 #include "deformers/reform.h"
 #include "video_core/texture_cache/image_info.h"
 
@@ -18,8 +20,14 @@ std::span<const u8> LogoFor(const VideoCore::ImageInfo& info) {
     constexpr u64 SheetHash = 0x83658b7c59cc1f14;
     if (info.size.width != 2048 || info.size.height != 512 || info.guest_size != SheetSize ||
         (info.pixel_format != vk::Format::eBc7UnormBlock &&
-         info.pixel_format != vk::Format::eBc7SrgbBlock) ||
-        XXH3_64bits(reinterpret_cast<const void*>(info.guest_address), SheetSize) != SheetHash) {
+         info.pixel_format != vk::Format::eBc7SrgbBlock)) {
+        return {};
+    }
+    // The game can describe pictures whose memory is gone or never was there, so don't read it
+    // directly.
+    std::vector<u8> sheet(SheetSize);
+    Core::Memory::Instance()->CopySparseMemory(info.guest_address, sheet.data(), SheetSize);
+    if (XXH3_64bits(sheet.data(), SheetSize) != SheetHash) {
         return {};
     }
     static const auto file = cmrc::res::get_filesystem().open("src/dist/logo/menu_logo.bc7");
