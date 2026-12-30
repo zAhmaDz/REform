@@ -24,7 +24,7 @@ constexpr LogoPlace MenuLogoPlace{144, 288, 1792, 192};
 /// Returns the blocks of the logo if this picture of the game has to get it, or nothing.
 std::span<const u8> LogoFor(const VideoCore::ImageInfo& info);
 
-/// Changes the welcome message and the line at the bottom of the first screen, if this is one of the
+/// Changes the texts of the menu and removes the shop from the workshop, if this is one of the
 /// scripts they come from.
 void ChangeMenuTexts(std::string_view path, std::span<char> script);
 

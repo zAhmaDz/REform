@@ -65,6 +65,14 @@ rad_copyseq_1.tfont = ::gui.fonts.nexalight20
 rad_copyseq_1.toffset = [0.0, 26.0]
 rad_copyseq_1.text = "www.readyatdawn.com/legal")",
     },
+    {
+        // The last tab of the workshop is a shop. Its servers are gone: buying something opened a
+        // window that waited for them and then ignored the mouse, so the game seemed frozen.
+        "/ui/pages/lab_browser.nut",
+        "io.panels.append(tab_7)",
+        "tabs <- [ tab_0, tab_1, tab_2, tab_3, tab_4, tab_5, tab_6, tab_7 ]",
+        "tabs <- [ tab_0, tab_1, tab_2, tab_3, tab_4, tab_5, tab_6 ]",
+    },
 };
 
 void ChangeMenuTexts(std::string_view path, std::span<char> script) {
