@@ -162,6 +162,8 @@ constexpr u32 SceneRectEnd = 0x67d9ef;
 constexpr u32 SceneRectSize = 0x67d9c2;
 constexpr u32 SceneRectSizeEnd = 0x67d9db;
 constexpr u32 ShowViewScaleBranch = 0x7c21de;
+constexpr u32 TwoPlayerWidth = 0x838c20;  // part of the screen's width, only used for two players
+constexpr u32 TwoPlayerOffset = 0x67d8c1; // moves the view of the second player to the right
 // Instructions with the largest allowed shadow resolutions, for the base and Pro consoles.
 constexpr std::array<u32, 6> MaxShadowLoads{0x2011fa, 0x2011ff, 0x2012aa,
                                             0x2012af, 0x37437d, 0x374382};
@@ -487,6 +489,13 @@ void ApplyToGame(u8* image, u64 image_size) {
                                       0x48, 0x83, 0xb8, 0x28, 0x0c, 0, 0, 0, // cmp [rax + 0xc28], 0
                                       0x0f, 0x95, 0xc0,                      // setne al
                                       0xeb, 0x4c});                          // jmp end
+    }
+
+    // Two players get 5/8 of the width each, with black areas next to them. Use all of it.
+    if (patch.Matches(TwoPlayerWidth, {0x00, 0x00, 0x20, 0x3f}) &&  // 0.625
+        patch.Matches(TwoPlayerOffset, {0x8d, 0x04, 0x40, 0x89})) { // lea eax, [rax + rax * 2]
+        patch.Write32(TwoPlayerWidth, std::bit_cast<u32>(1.0f));
+        patch.Write(TwoPlayerOffset, std::array<u8, 3>{0x31, 0xc0, 0x90}); // xor eax, eax; nop
     }
 
     if (s.unlock_everything) {
