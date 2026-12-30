@@ -20,6 +20,7 @@
 #include "core/kernel/kernel.h"
 #include "core/libraries/host_call.h"
 #include "core/user_settings.h"
+#include "deformers/game_code.h"
 #include "deformers/port_settings.h"
 
 namespace Deformers {
@@ -164,6 +165,10 @@ constexpr u32 SceneRectSizeEnd = 0x67d9db;
 constexpr u32 ShowViewScaleBranch = 0x7c21de;
 constexpr u32 TwoPlayerWidth = 0x838c20;  // part of the screen's width, only used for two players
 constexpr u32 TwoPlayerOffset = 0x67d8c1; // moves the view of the second player to the right
+constexpr u32 SetUpViews = 0x4e33e0;
+constexpr std::array<u32, 2> SetUpThreeViews{0x3efce1, 0x49b191}; // calls of it for three players
+constexpr u32 ViewSizes = 0xe4d460;       // of every view, as a part of the usual size
+constexpr u32 ViewRects = 0xe4d420;       // position and size on the screen, in the same unit
 // Instructions with the largest allowed shadow resolutions, for the base and Pro consoles.
 constexpr std::array<u32, 6> MaxShadowLoads{0x2011fa, 0x2011ff, 0x2012aa,
                                             0x2012af, 0x37437d, 0x374382};
@@ -342,6 +347,20 @@ u32 ExtraMemoryMiB() {
     return std::min((total - BasePoolsMiB + screens + 1) & ~1u, Limit);
 }
 
+static u8* views_image;
+
+/// The view of the third player is as wide as those of the others and in the middle, with black
+/// areas next to it. This makes it as wide as the screen.
+static void PS4_SYSV_ABI OnSetUpThreeViews(void* settings, void* defaults, u64 num_views,
+                                           s32 is_replay) {
+    reinterpret_cast<void PS4_SYSV_ABI (*)(void*, void*, u64, s32)>(views_image + SetUpViews)(
+        settings, defaults, num_views, is_replay);
+    constexpr std::array<float, 2> Size{2.0f, 1.0f};
+    constexpr std::array<float, 4> Rect{-0.5f, 0.0f, 2.0f, 1.0f};
+    std::memcpy(views_image + ViewSizes + 2 * sizeof(Size), Size.data(), sizeof(Size));
+    std::memcpy(views_image + ViewRects + 2 * sizeof(Rect), Rect.data(), sizeof(Rect));
+}
+
 void ApplyToGame(u8* image, u64 image_size) {
     Patcher patch{image};
     if (image_size < VsyncOption || !patch.Matches(InterfaceScale, {0x74, 0x34, 0xc5, 0xf2}) ||
@@ -496,6 +515,15 @@ void ApplyToGame(u8* image, u64 image_size) {
         patch.Matches(TwoPlayerOffset, {0x8d, 0x04, 0x40, 0x89})) { // lea eax, [rax + rax * 2]
         patch.Write32(TwoPlayerWidth, std::bit_cast<u32>(1.0f));
         patch.Write(TwoPlayerOffset, std::array<u8, 3>{0x31, 0xc0, 0x90}); // xor eax, eax; nop
+    }
+
+    views_image = image;
+    for (u32 i = 0; i < SetUpThreeViews.size(); ++i) {
+        const u32 call = SetUpThreeViews[i];
+        u32 distance;
+        std::memcpy(&distance, image + call + 1, sizeof(distance));
+        ASSERT(image[call] == 0xe8 && call + 5 + distance == SetUpViews);
+        ReplaceByCall(image, call, 5, 11 + i, reinterpret_cast<void*>(&OnSetUpThreeViews));
     }
 
     if (s.unlock_everything) {
