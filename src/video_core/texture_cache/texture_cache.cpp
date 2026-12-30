@@ -13,6 +13,7 @@
 #include "core/kernel/kernel.h"
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/buffer_cache/buffer_cache.h"
+#include "video_core/empty_memory.h"
 #include "video_core/page_manager.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
@@ -73,9 +74,11 @@ static u64 HashBackingMemory(VAddr virtual_addr, u64 size) {
 
 TextureCache::TextureCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& scheduler_,
                            Vulkan::Runtime& runtime_, AmdGpu::Liverpool* liverpool_,
-                           BufferCache& buffer_cache_, PageManager& page_manager_)
+                           BufferCache& buffer_cache_, PageManager& page_manager_,
+                           EmptyMemory& empty_memory_)
     : instance{instance_}, scheduler{scheduler_}, runtime{runtime_}, liverpool{liverpool_},
-      buffer_cache{buffer_cache_}, page_manager{page_manager_}, slot_images{MAX_IMAGES},
+      buffer_cache{buffer_cache_}, page_manager{page_manager_},
+      empty_memory{empty_memory_}, slot_images{MAX_IMAGES},
       slot_image_views{MAX_IMAGE_VIEWS}, slot_samplers{MAX_SAMPLERS},
       blit_helper{instance, scheduler},
       tile_manager{instance, scheduler, runtime, buffer_cache.GetStreamBuffer()},
@@ -977,6 +980,15 @@ void TextureCache::RefreshImage(Image& image) {
 
     if (image_copies.empty()) {
         image.flags &= ~ImageFlagBits::Dirty;
+        return;
+    }
+
+    // Targets of the GPU start out empty, clearing them is much faster than copying the zeros.
+    constexpr u64 MinZeroSize = 256_KB;
+    if (image.info.guest_size >= MinZeroSize && !image.info.props.is_block &&
+        !buffer_cache.IsRegionGpuModified(image.info.guest_address, image.info.guest_size) &&
+        empty_memory.Check(image.info.guest_address, image.info.guest_size)) {
+        runtime.ClearToZero(&image);
         return;
     }
 

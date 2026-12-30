@@ -44,8 +44,10 @@ constexpr u32 MaxTracePasses = 20000;
 Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime& runtime_,
                        AmdGpu::Liverpool* liverpool_)
     : instance{instance_}, scheduler{scheduler_}, runtime{runtime_}, page_manager{this},
-      buffer_cache{instance, scheduler, runtime, liverpool_, texture_cache, page_manager},
-      texture_cache{instance, scheduler, runtime, liverpool_, buffer_cache, page_manager},
+      buffer_cache{instance, scheduler, runtime, liverpool_, texture_cache, page_manager,
+                   empty_memory},
+      texture_cache{instance, scheduler, runtime, liverpool_, buffer_cache, page_manager,
+                    empty_memory},
       liverpool{liverpool_}, memory{Core::Memory::Instance()},
       pipeline_cache{instance, scheduler, liverpool, buffer_cache.GetSparsePageShift()},
       host_markers_enabled{EmulatorSettings.IsVkHostMarkersEnabled()},
@@ -1614,7 +1616,33 @@ bool Rasterizer::InvalidateMemory(VAddr addr, u64 size, bool assume_locks) {
     }
     buffer_cache.InvalidateMemory(addr, size, assume_locks);
     texture_cache.InvalidateMemory(addr, size);
+    empty_memory.Forget(addr, size);
     return true;
+}
+
+void Rasterizer::EndFrame() {
+    if (upscaler) {
+        upscaler->EndFrame();
+    }
+}
+
+std::vector<std::pair<VAddr, u64>> Rasterizer::PrepareClear(VAddr addr, u64 size) {
+    std::vector<std::pair<VAddr, u64>> parts;
+    if (!IsMapped(addr, size)) {
+        parts.emplace_back(addr, size);
+        return parts;
+    }
+    buffer_cache.InvalidateMemory(addr, size);
+    texture_cache.InvalidateMemory(addr, size);
+    empty_memory.ForEachPart(addr, size, [&](VAddr part, u64 part_size, bool is_empty) {
+        if (!is_empty) {
+            parts.emplace_back(part, part_size);
+        }
+    });
+    for (const auto& [part, part_size] : parts) {
+        empty_memory.Forget(part, part_size);
+    }
+    return parts;
 }
 
 bool Rasterizer::ReadMemory(VAddr addr, u64 size, bool assume_locks) {
@@ -1662,6 +1690,7 @@ void Rasterizer::RegisterMemory(VAddr addr, u64 size) {
 }
 
 void Rasterizer::UnmapMemory(VAddr addr, u64 size) {
+    empty_memory.Forget(addr, size);
     buffer_cache.InvalidateMemory(addr, size);
     liverpool->SendCommand<true>([this, addr, size] { texture_cache.UnmapMemory(addr, size); });
     {

@@ -71,6 +71,9 @@ public:
     void ResolveImage(VideoCore::Image* src, VideoCore::Image* dst,
                       const VideoCore::SubresourceRange& src_range,
                       const VideoCore::SubresourceRange& dst_range);
+    /// Does the same as an upload of memory that is zero.
+    void ClearToZero(VideoCore::Image* dst);
+
     void ClearImage(VideoCore::Image* dst, const VideoCore::SubresourceRange& range,
                     const vk::ClearValue& clear_value);
 

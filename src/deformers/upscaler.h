@@ -75,6 +75,11 @@ public:
     }
     void SetViewConstants(VAddr view_constants);
 
+    /// Has to be called at the end of each frame.
+    void EndFrame() {
+        ++frame;
+    }
+
     /// Null if no frames are generated.
     FrameGenerator* Generator() const {
         return generator.get();
@@ -92,9 +97,10 @@ private:
     bool EvaluateFsr(View& view, const SceneImages& images, VideoCore::Image& depth_image);
 
     View* FindView(const SceneImages& images, vk::Extent2D scene, vk::Extent2D output);
-    void NextJitter(size_t evaluated_view);
+    View* CreateView(u64 key, vk::Extent2D scene, vk::Extent2D output);
+    void NextJitter(View* evaluated_view);
     std::vector<VideoCore::Image*> TakeDepthImages();
-    vk::Extent2D FindOutputSize(const VideoCore::Image& output) const;
+    vk::Extent2D FindOutputSize(vk::Extent2D scene, vk::Extent2D full) const;
     void SetViewSize(VAddr view_constants, vk::Extent2D output, vk::Extent2D full);
     void RunMotionShader(vk::Pipeline pipeline, VideoCore::Image& motion,
                          vk::ImageView target_view, vk::Extent2D scene, vk::Extent2D output);
@@ -113,6 +119,7 @@ private:
 
     std::vector<std::unique_ptr<View>> views;
     u64 evaluations{};
+    u64 frame{1};
     float jitter_x{};
     float jitter_y{};
 

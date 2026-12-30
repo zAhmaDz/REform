@@ -626,6 +626,29 @@ void Runtime::ResolveImage(VideoCore::Image* src, VideoCore::Image* dst,
     dst->flags &= ~VideoCore::ImageFlagBits::Dirty;
 }
 
+void Runtime::ClearToZero(VideoCore::Image* dst) {
+    SetBackingSamples(dst, dst->info.num_samples, false);
+    scheduler.EndRendering();
+    if (Transit(dst, vk::ImageLayout::eTransferDstOptimal, vk::PipelineStageFlagBits2::eClear,
+                vk::AccessFlagBits2::eTransferWrite)) {
+        FlushBarriers();
+    }
+    const vk::ImageSubresourceRange range = {
+        .aspectMask = dst->aspect_mask & ~vk::ImageAspectFlagBits::eStencil,
+        .levelCount = dst->info.resources.levels,
+        .layerCount = dst->info.resources.layers,
+    };
+    const auto cmdbuf = scheduler.CommandBuffer();
+    if (range.aspectMask & vk::ImageAspectFlagBits::eDepth) {
+        cmdbuf.clearDepthStencilImage(dst->GetImage(), vk::ImageLayout::eTransferDstOptimal,
+                                      vk::ClearDepthStencilValue{}, range);
+    } else {
+        cmdbuf.clearColorImage(dst->GetImage(), vk::ImageLayout::eTransferDstOptimal,
+                               vk::ClearColorValue{}, range);
+    }
+    dst->flags &= ~VideoCore::ImageFlagBits::Dirty;
+}
+
 void Runtime::ClearImage(VideoCore::Image* dst, const VideoCore::SubresourceRange& range,
                          const vk::ClearValue& clear_value) {
     scheduler.EndRendering();

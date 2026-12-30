@@ -116,6 +116,7 @@ struct Upscaler::View {
     vk::Extent2D output;
     u32 frame = 0;
     u64 last_use = 0;
+    u64 last_frame = 0;
     bool is_new = true;
     std::chrono::steady_clock::time_point last_time = std::chrono::steady_clock::now();
     ffxContext fsr = nullptr;
@@ -344,23 +345,56 @@ void Upscaler::AdjustViewport(vk::Viewport& viewport, vk::Rect2D& scissor, Video
 
 Upscaler::View* Upscaler::FindView(const SceneImages& images, vk::Extent2D scene,
                                    vk::Extent2D output) {
-    // The GPU may still use the data of views that are no longer shown.
-    std::erase_if(views, [&](std::unique_ptr<View>& view) {
-        const bool is_changed =
-            view->key == images.view && (view->scene != scene || view->output != output);
-        if (!is_changed && evaluations - view->last_use < 1000) {
-            return false;
-        }
-        scheduler.DeferOperation([old_view = std::move(view)]() mutable { old_view.reset(); });
-        return true;
-    });
-    const auto it = std::ranges::find(views, images.view, [](const auto& view) { return view->key; });
-    if (it != views.end()) {
+    const auto has_size = [&](const View& view) {
+        return view.scene == scene && view.output == output;
+    };
+    if (const auto it = std::ranges::find_if(
+            views, [&](const auto& view) { return view->key == images.view && has_size(*view); });
+        it != views.end()) {
         return it->get();
     }
 
+    // Views come and go, like the replay in the corner. Starting over with the data of one that is
+    // no longer shown is much faster than creating it.
+    for (auto& view : views) {
+        if (has_size(*view) && view->last_frame != frame) {
+            view->key = images.view;
+            view->is_new = true;
+            return view.get();
+        }
+    }
+
+    constexpr size_t MaxViews = 8;
+    if (views.size() >= MaxViews) {
+        const auto oldest =
+            std::ranges::min_element(views, {}, [](const auto& view) { return view->last_use; });
+        // The GPU may still use its data.
+        scheduler.DeferOperation([old_view = std::move(*oldest)]() mutable { old_view.reset(); });
+        views.erase(oldest);
+    }
+
+    auto* view = CreateView(images.view, scene, output);
+    const auto full = SizeOf(*images.output);
+    if (view && output == full) {
+        // Creating a view takes long enough to be noticed when the replay appears during a match,
+        // so do it now.
+        const auto replay_size = [](u32 size, float part) {
+            const auto scaled = std::ceil(size * part * Settings().SceneScale());
+            return (static_cast<u32>(scaled) + 1) & ~1u;
+        };
+        const vk::Extent2D replay{replay_size(full.width, 0.33f),
+                                  replay_size(full.height, 59.0f / 180.0f)};
+        const auto has_replay = [&](const auto& other) { return other->scene == replay; };
+        if (std::ranges::none_of(views, has_replay)) {
+            CreateView(0, replay, FindOutputSize(replay, full));
+        }
+    }
+    return view;
+}
+
+Upscaler::View* Upscaler::CreateView(u64 key, vk::Extent2D scene, vk::Extent2D output) {
     auto view = std::make_unique<View>();
-    view->key = images.view;
+    view->key = key;
     view->scene = scene;
     view->output = output;
     if (!(IsFsr() ? CreateFsr(*view) : CreateDlss(*view))) {
@@ -382,8 +416,7 @@ std::vector<VideoCore::Image*> Upscaler::TakeDepthImages() {
     return images;
 }
 
-vk::Extent2D Upscaler::FindOutputSize(const VideoCore::Image& output) const {
-    const auto& full = output.info.size;
+vk::Extent2D Upscaler::FindOutputSize(vk::Extent2D scene, vk::Extent2D full) const {
     // Find out which part of the image belongs to the view. It is a half in split screen, and
     // about a third for the replay in the corner. The game rounds the size of the scene down.
     const float scale = Settings().SceneScale();
@@ -396,8 +429,7 @@ vk::Extent2D Upscaler::FindOutputSize(const VideoCore::Image& output) const {
         }
         return std::min(view_size, size);
     };
-    return {find_size(scene_size.width, full.width),
-            find_size(scene_size.height, full.height)};
+    return {find_size(scene.width, full.width), find_size(scene.height, full.height)};
 }
 
 bool Upscaler::Upscale(const SceneImages& images) {
@@ -405,7 +437,7 @@ bool Upscaler::Upscale(const SceneImages& images) {
     if (!ready || depths.empty() || scene_size.width == 0) {
         return false;
     }
-    const auto output = FindOutputSize(*images.output);
+    const auto output = FindOutputSize(scene_size, SizeOf(*images.output));
 
     ++evaluations;
     View* view = FindView(images, scene_size, output);
@@ -413,6 +445,7 @@ bool Upscaler::Upscale(const SceneImages& images) {
         return false;
     }
     view->last_use = evaluations;
+    view->last_frame = frame;
 
     constexpr auto Compute = vk::PipelineStageFlagBits2::eComputeShader;
     constexpr auto Read = vk::AccessFlagBits2::eShaderRead;
@@ -459,8 +492,7 @@ bool Upscaler::Upscale(const SceneImages& images) {
     }
     scheduler.GetDynamicState().Invalidate();
 
-    const auto it = std::ranges::find(views, view, [](const auto& item) { return item.get(); });
-    NextJitter(it - views.begin());
+    NextJitter(view);
     return true;
 }
 
@@ -469,7 +501,7 @@ bool Upscaler::UpscaleFirstFrame(VideoCore::Image& color, VideoCore::Image& outp
     if (!ready || depths.empty() || scene_size.width == 0) {
         return false;
     }
-    const auto output = FindOutputSize(output_image);
+    const auto output = FindOutputSize(scene_size, SizeOf(output_image));
     if (scene_size == output) {
         return false;
     }
@@ -649,9 +681,17 @@ void Upscaler::SetViewSize(VAddr view_constants, vk::Extent2D output,
     };
 }
 
-void Upscaler::NextJitter(size_t evaluated_view) {
-    // The views are always drawn in the same order.
-    View& next = *views[(evaluated_view + 1) % views.size()];
+void Upscaler::NextJitter(View* evaluated_view) {
+    // The views are always drawn in the same order, so the next one is the one that was drawn the
+    // longest time ago, without those that are no longer shown.
+    View* next_view = evaluated_view;
+    for (const auto& view : views) {
+        if (view->last_frame + 1 >= frame && view->last_use != 0 &&
+            view->last_use < next_view->last_use) {
+            next_view = view.get();
+        }
+    }
+    View& next = *next_view;
     const float ratio = static_cast<float>(next.output.height) / next.scene.height;
     const u32 phases = static_cast<u32>(std::ceil(8.0f * ratio * ratio));
     next.frame = next.frame % phases + 1;

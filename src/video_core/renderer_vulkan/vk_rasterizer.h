@@ -9,6 +9,7 @@
 #include "common/sx_lock.h"
 #include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/page_manager.h"
+#include "video_core/empty_memory.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/texture_cache/texture_cache.h"
@@ -31,6 +32,13 @@ public:
     explicit Rasterizer(const Instance& instance, Scheduler& scheduler, Runtime& runtime,
                         AmdGpu::Liverpool* liverpool);
     ~Rasterizer();
+
+    VideoCore::EmptyMemory& GetEmptyMemory() {
+        return empty_memory;
+    }
+
+    /// Has to be called when the game has drawn a picture.
+    void EndFrame();
 
     /// Null if no frames are generated.
     [[nodiscard]] Deformers::FrameGenerator* GetFrameGenerator() const noexcept {
@@ -80,6 +88,10 @@ public:
     void CopyBuffer(VAddr dst, VAddr src, u32 num_bytes, bool dst_gds, bool src_gds);
     u32 ReadDataFromGds(u32 gsd_offset);
     bool InvalidateMemory(VAddr addr, u64 size, bool assume_locks = false);
+
+    /// Prepares filling memory with zeros. Returns the parts that aren't known to be empty.
+    std::vector<std::pair<VAddr, u64>> PrepareClear(VAddr addr, u64 size);
+
     bool ReadMemory(VAddr addr, u64 size, bool assume_locks = false);
     bool IsMapped(VAddr addr, u64 size);
     u64 MappedSize(VAddr addr, u64 size);
@@ -170,6 +182,7 @@ private:
     Scheduler& scheduler;
     Runtime& runtime;
     VideoCore::PageManager page_manager;
+    VideoCore::EmptyMemory empty_memory{page_manager};
     VideoCore::BufferCache buffer_cache;
     VideoCore::TextureCache texture_cache;
     AmdGpu::Liverpool* liverpool;

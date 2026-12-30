@@ -35,6 +35,7 @@ namespace VideoCore {
 
 class TextureCache;
 class MemoryTracker;
+class EmptyMemory;
 class PageManager;
 
 enum class ObtainBufferFlags {
@@ -57,7 +58,8 @@ class BufferCache {
 public:
     explicit BufferCache(const Vulkan::Instance& instance, Vulkan::Scheduler& scheduler,
                          Vulkan::Runtime& runtime, AmdGpu::Liverpool* liverpool,
-                         TextureCache& texture_cache, PageManager& tracker);
+                         TextureCache& texture_cache, PageManager& tracker,
+                         EmptyMemory& empty_memory);
     ~BufferCache();
 
     /// Returns a pointer to GDS device local buffer.
@@ -170,6 +172,7 @@ private:
     AmdGpu::Liverpool* liverpool;
     Core::MemoryManager* memory;
     TextureCache& texture_cache;
+    EmptyMemory& empty_memory;
     std::unique_ptr<MemoryTracker> memory_tracker;
 
     StreamBuffer stream_buffer;

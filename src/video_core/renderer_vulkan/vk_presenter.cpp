@@ -766,6 +766,7 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
             });
     }
 
+    rasterizer->EndFrame();
     frame->num_missing = Deformers::TakeMissingObjects();
     frame->generated = nullptr;
     if (auto* generator = rasterizer->GetFrameGenerator()) {

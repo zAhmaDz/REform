@@ -126,6 +126,8 @@ public:
 
     void CopySparseMemory(VAddr source, u8* dest, u64 size);
 
+    bool IsSparseMemoryZero(VAddr virtual_addr, u64 size) const;
+
     KernelError SetupMemoryRegions(u64 flexible_size, bool use_extended_mem1,
                                    bool use_extended_mem2);
 
@@ -152,6 +154,9 @@ public:
                              ::Libraries::Kernel::OrbisVirtualQueryInfo* info);
 
     void NameVirtualRange(VAddr virtual_addr, u64 size, std::string_view name);
+
+    /// Fills memory with zeros without causing an access violation at each page.
+    void ClearMemory(VAddr addr, u64 size) const;
 
     void InvalidateMemory(VAddr addr, u64 size) const;
 

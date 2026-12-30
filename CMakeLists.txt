@@ -926,6 +926,8 @@ set(COMMON src/common/logging/classes.cpp
            src/deformers/port_settings.cpp
            src/deformers/frame_log.cpp
            src/deformers/frame_log.h
+           src/video_core/empty_memory.cpp
+           src/video_core/empty_memory.h
            src/deformers/frame_generator.cpp
            src/deformers/frame_generator.h
            src/deformers/game_input.cpp

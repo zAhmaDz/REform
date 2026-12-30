@@ -195,18 +195,7 @@ std::array<u32, 5> PoolSizesMiB() {
 /// Windows has to map each page again on the first access after changing the protection. The other
 /// view of the memory is never protected.
 void PS4_SYSV_ABI ClearTextureMemory(u8* data, u64 size) {
-    auto* memory = Core::Memory::Instance();
-    memory->InvalidateMemory(reinterpret_cast<VAddr>(data), size);
-    const auto& backing_pages = memory->GetAddressSpace().BackingPages();
-    while (size) {
-        const VAddr address = reinterpret_cast<VAddr>(data);
-        const u64 offset = address % Core::GUEST_PAGE_SIZE;
-        const u64 clear_size = std::min<u64>(Core::GUEST_PAGE_SIZE - offset, size);
-        const auto* entry = backing_pages.find(address >> Core::GUEST_PAGE_BITS);
-        std::memset(entry && *entry ? *entry + offset : data, 0, clear_size);
-        data += clear_size;
-        size -= clear_size;
-    }
+    Core::Memory::Instance()->ClearMemory(reinterpret_cast<VAddr>(data), size);
 }
 
 // The part of the screen images that the game draws the scene to.

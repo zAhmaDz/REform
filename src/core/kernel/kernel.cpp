@@ -132,7 +132,29 @@ void MemoryManager::CopySparseMemory(VAddr virtual_addr, u8* dest, u64 size) {
     }
 }
 
+bool MemoryManager::IsSparseMemoryZero(VAddr virtual_addr, u64 size) const {
+    const auto& backing_pages = impl.BackingPages();
+    while (size) {
+        const u64 page = virtual_addr >> GUEST_PAGE_BITS;
+        const u64 offset_in_page = virtual_addr % GUEST_PAGE_SIZE;
+        const u64 part_size = std::min<u64>(GUEST_PAGE_SIZE - offset_in_page, size);
+        if (auto* entry = backing_pages.find(page); entry && *entry) {
+            const u8* data = *entry + offset_in_page;
+            // Compares each byte with the next one.
+            if (data[0] != 0 || std::memcmp(data, data + 1, part_size - 1) != 0) {
+                return false;
+            }
+        }
+        size -= part_size;
+        virtual_addr += part_size;
+    }
+    return true;
+}
+
 bool MemoryManager::TryWriteBacking(void* address, const void* data, u64 size) {
+    if (rasterizer) {
+        rasterizer->GetEmptyMemory().Forget(std::bit_cast<VAddr>(address), size);
+    }
     const auto& backing_pages = impl.BackingPages();
     VAddr virtual_addr = std::bit_cast<VAddr>(address);
     const auto* src = static_cast<const u8*>(data);
@@ -548,6 +570,25 @@ void MemoryManager::NameVirtualRange(VAddr start, u64 size, std::string_view nam
     size = Common::AlignUpPow2((start & (PAGE_SIZE - 1)) + size, PAGE_SIZE);
     start = Common::AlignDownPow2(start, PAGE_SIZE);
     return vm_map.NameRange(start, start + size, name);
+}
+
+void MemoryManager::ClearMemory(const VAddr addr, const u64 size) const {
+    std::vector<std::pair<VAddr, u64>> parts{{addr, size}};
+    if (rasterizer) {
+        parts = rasterizer->PrepareClear(addr, size);
+    }
+    const auto& backing_pages = impl.BackingPages();
+    for (auto [part, part_size] : parts) {
+        while (part_size) {
+            const u64 offset = part % GUEST_PAGE_SIZE;
+            const u64 clear_size = std::min<u64>(GUEST_PAGE_SIZE - offset, part_size);
+            const auto* entry = backing_pages.find(part >> GUEST_PAGE_BITS);
+            std::memset(entry && *entry ? *entry + offset : reinterpret_cast<u8*>(part), 0,
+                        clear_size);
+            part += clear_size;
+            part_size -= clear_size;
+        }
+    }
 }
 
 void MemoryManager::InvalidateMemory(const VAddr addr, const u64 size) const {
