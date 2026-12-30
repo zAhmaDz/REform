@@ -235,13 +235,14 @@ int VideoOutDriver::ChangeBufferAttribute(VideoOutPort* port, s32 attributeIndex
     return 0;
 }
 
-void VideoOutDriver::Flip(const Request& req) {
+void VideoOutDriver::Show(const Request& req, Vulkan::Frame* frame) {
     // Update HDR status before presenting.
     presenter->SetHDR(req.port->is_hdr);
 
-    // Present the frame. The one of the game follows later if there is a picture before it.
-    presenter->Present(req.frame->generated ? req.frame->generated : req.frame);
+    presenter->Present(frame);
+}
 
+void VideoOutDriver::CompleteFlip(const Request& req) {
     // Update flip status.
     auto* port = req.port;
     {
@@ -412,11 +413,16 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
             }
         }
 
+        bool is_completed = false;
         if (delayed_frame) {
-            // Doesn't wait if the next frame is already there.
+            if (request) {
+                // The game may continue, the GPU needs some time for this frame anyway.
+                CompleteFlip(request);
+                is_completed = true;
+            }
             const auto wait = delayed_time - Clock::now();
             if (request || wait < std::chrono::milliseconds{2}) {
-                if (!request && wait.count() > 0) {
+                if (wait.count() > 0) {
                     Common::AccurateSleep(
                         std::chrono::duration_cast<std::chrono::nanoseconds>(wait), nullptr, false);
                 }
@@ -433,6 +439,10 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
             next_frame = std::max(next_frame + frame_period, Clock::now());
             const bool is_generated = request.frame->generated != nullptr;
             if (is_generated) {
+                if (!is_completed) {
+                    CompleteFlip(request);
+                    is_completed = true;
+                }
                 // Show the pictures evenly, by the time that the last frames took.
                 presenter->WaitUntilDrawn(request.frame);
                 const auto now = Clock::now();
@@ -446,7 +456,10 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
                 delayed_time =
                     now + std::chrono::duration_cast<Clock::duration>(drawing_period / 2);
             }
-            Flip(request);
+            Show(request, is_generated ? request.frame->generated : request.frame);
+            if (!is_completed) {
+                CompleteFlip(request);
+            }
             last_present = Clock::now();
             Deformers::LogFrame(is_generated);
             if (!is_generated) {
