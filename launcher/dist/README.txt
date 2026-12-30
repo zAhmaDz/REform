@@ -1,4 +1,8 @@
-DEFORMERS - PC port (unofficial)
+REform - PC port of Deformers (unofficial), by _AhmaD_
+
+  Discord   xxahmad_gamesxx
+  GitHub    https://github.com/zAhmaDz
+  Twitter   https://x.com/AhmadThambtha
 
 Start DeformersLauncher.exe, choose your settings and press PLAY.
 

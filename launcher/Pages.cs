@@ -202,8 +202,22 @@ partial class Launcher {
         Action<string, string, Action> link = (name, about, open) => page.Children.Add(Card(Sides(Stack(Text(name, 15, true), Text(about, 12.5, false, true)), MakeButton("Open", "Small", open))));
         link("Screenshots", "F12 takes one while you play.", () => OpenFolder(Path.Combine(UserFolder, "screenshots")));
         link("Game folder", "Everything of the port is in this one folder. Your outfits and settings are in user.", () => OpenFolder(Root));
+        page.Children.Add(MadeBy());
         page.Children.Add(Text("An unofficial fan project. Deformers was made by Ready at Dawn. This launcher contains no parts of the game, you need your own copy.", 12, false, true));
     }
+
+    /// Who made the port, and where to find them.
+    Border MadeBy() {
+        Func<string, string, Action, Button> link = (site, name, open) => {
+            var b = MakeButton("", "Small", open); b.Content = Stack(Text(site, 11.5, false, true), Text(name, 14, true)); b.Padding = new Thickness(16, 7, 16, 8); AutomationProperties.SetName(b, site + ": " + name); return b;
+        };
+        var discord = link("Discord", "xxahmad_gamesxx", () => { try { Clipboard.SetText("xxahmad_gamesxx"); Status("The Discord name is copied. Add it as a friend there."); } catch (COMException) { Status("The clipboard is in use, try again."); } });
+        discord.ToolTip = "Copy the name";
+        return Card(Sides(Stack(Text("PC port by _AhmaD_", 15, true), Text("Questions, bugs or a match? Say hi.", 12.5, false, true)), (FrameworkElement)Row(discord,
+            link("GitHub", "zAhmaDz", () => OpenSite("https://github.com/zAhmaDz")), link("Twitter", "@AhmadThambtha", () => OpenSite("https://x.com/AhmadThambtha")))));
+    }
+
+    static void OpenSite(string address) { Process.Start(new ProcessStartInfo(address) { UseShellExecute = true }); }
 
     static void OpenFolder(string path) { Directory.CreateDirectory(path); Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
 
@@ -259,6 +273,7 @@ partial class Launcher {
             about2.Text = size + "   \u00B7   " + (off ? "no upscaling" : (IsSetTo("upscaler", "dlss") ? "DLSS " : "FSR ") + settings["upscaler_mode"]) + (IsSetTo("frame_generation", "off") ? "" : "   \u00B7   frame generation") + "   \u00B7   " + (fps == 0 ? "unlimited fps" : "up to " + fps + " fps");
         });
         page.Children.Add(Card(Sides(Stack(Text("Your graphics", 15, true), about2), MakeButton("Change", "Small", () => Go("graphics")))));
+        page.Children.Add(MadeBy());
         Refresh();
     }
 

@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
-#include <utility>
 #include <cmrc/cmrc.hpp>
 #include <xxhash.h>
 
+#include "common/logging/log.h"
 #include "deformers/reform.h"
 #include "video_core/texture_cache/image_info.h"
 
@@ -29,22 +29,54 @@ std::span<const u8> LogoFor(const VideoCore::ImageInfo& info) {
     return {reinterpret_cast<const u8*>(file.begin()), file.size()};
 }
 
-void RenameWelcome(std::string_view path, std::span<char> text) {
-    if (!path.ends_with("/ui/pages/news.nut")) {
-        return;
-    }
-    // Spaces after the quotes keep everything else in its place.
-    constexpr std::pair<std::string_view, std::string_view> Changes[]{
-        {"\"WELCOME TO DEFORMERS\"", "\"WELCOME TO REform\"   "},
-        {"\"Deformers is now live!\\n\\n\"", "\"REform is now live!\\n\\n\"   "},
-    };
-    for (const auto& [from, to] : Changes) {
-        static_assert(Changes[0].first.size() == Changes[0].second.size() &&
-                      Changes[1].first.size() == Changes[1].second.size());
-        const auto found = std::ranges::search(text, from);
-        if (!found.empty()) {
-            std::ranges::copy(to, found.begin());
+/// Part of a script, from the start of one text to the end of another, and what belongs there.
+struct Change {
+    std::string_view file, first, last, text;
+};
+
+constexpr Change Changes[]{
+    {
+        "/ui/pages/news.nut",
+        "welcome.title = ",
+        "\"http://bit.ly/DeForums\"",
+        R"(welcome.title = "WELCOME TO REform"
+welcome.body = "REform is alive and running!\n\nPlay with friends, online or in split screen.\n\nDiscord: xxahmad_gamesxx\nGitHub: zAhmaDz\nTwitter: @AhmadThambtha")",
+    },
+    {
+        // The logo of Ready at Dawn above and the link to their legal notice below stay.
+        "/ui/pages/press_to_start.nut",
+        "rad_copyseq_0 <- ",
+        "\"www.readyatdawn.com/legal\"",
+        R"(rad_copyseq_0 <- ui.animlayer()
+rad_copyseq.layers.append(rad_copyseq_0)
+rad_copyseq_0.tfont = ::gui.fonts.nexalight20
+rad_copyseq_0.text = "PC PORT BY _AhmaD_  |  DISCORD: xxahmad_gamesxx  |  GITHUB: zAhmaDz  |  TWITTER: @AhmadThambtha"
+rad_copyseq_1 <- ui.animlayer()
+rad_copyseq.layers.append(rad_copyseq_1)
+rad_copyseq_1.tfont = ::gui.fonts.nexalight20
+rad_copyseq_1.toffset = [0.0, 26.0]
+rad_copyseq_1.text = "www.readyatdawn.com/legal")",
+    },
+};
+
+void ChangeMenuTexts(std::string_view path, std::span<char> script) {
+    for (const auto& change : Changes) {
+        if (!path.ends_with(change.file)) {
+            continue;
         }
+        const std::string_view text{script.data(), script.size()};
+        const auto begin = text.find(change.first);
+        const auto last = begin == text.npos ? begin : text.find(change.last, begin);
+        if (last == text.npos) {
+            continue;
+        }
+        const auto place = script.subspan(begin, last + change.last.size() - begin);
+        if (change.text.size() > place.size()) {
+            LOG_ERROR(Core, "No room for the new text in {}", path);
+            continue;
+        }
+        // Spaces keep everything after it in its place.
+        std::ranges::fill(std::ranges::copy(change.text, place.begin()).out, place.end(), ' ');
     }
 }
 
