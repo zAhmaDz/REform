@@ -11,6 +11,7 @@
 #include "core/emulator_settings.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/system/systemservice.h"
+#include "deformers/creator_editor.h"
 #include "imgui/friends_layer.h"
 #include "imgui/invitation_prompt_layer.h"
 #include "imgui/renderer/imgui_core.h"
@@ -491,6 +492,7 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
 
     ImGui::Layer::AddLayer(Common::Singleton<Core::Devtools::Layer>::Instance());
     ImGui::Friends::Register();
+    Deformers::AddCreatorLayer();
     ImGui::ShadNetNotify::Register();
     ImGui::InvitationPrompt::Register();
 }

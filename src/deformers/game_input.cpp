@@ -11,6 +11,7 @@
 #include <Windows.h>
 
 #include "common/logging/log.h"
+#include "deformers/creator.h"
 #include "deformers/game_input.h"
 #include "deformers/port_settings.h"
 #include "deformers/test_gamepads.h"
@@ -83,6 +84,9 @@ static s32 PS4_SYSV_ABI OnReadKeyboard(u64 index, KeyState* out) {
         return 4; // no such keyboard
     }
     *out = {};
+    if (CreatorTakesInput()) {
+        return 0;
+    }
     // SDL releases all keys when the window loses the focus.
     s32 num_keys{};
     const bool* keys = SDL_GetKeyboardState(&num_keys);
@@ -102,8 +106,10 @@ static void UpdateMouseLook() {
     const auto flag = [](u32 offset) {
         return *reinterpret_cast<const volatile u32*>(game_image + offset) != 0;
     };
-    const bool look = flag(MatchRuns) && !flag(MenuOpen) && !flag(CursorEnabled) &&
-                      !flag(CursorOverride);
+    const bool look = CreatorTakesInput()
+                          ? CreatorLooksAround()
+                          : flag(MatchRuns) && !flag(MenuOpen) && !flag(CursorEnabled) &&
+                                !flag(CursorOverride);
     if (game_window == nullptr || mouse_look.exchange(look) == look) {
         return;
     }
@@ -159,6 +165,10 @@ static s32 PS4_SYSV_ABI OnReadMouse(u8* device) {
         }
         now = mouse;
         mouse.x = mouse.y = mouse.wheel = mouse.wheel_x = 0.0f;
+    }
+    if (CreatorTakesInput()) {
+        const float x = now.absolute_x, y = now.absolute_y;
+        now = {.absolute_x = x, .absolute_y = y};
     }
     std::memcpy(device + 0x30, &now, sizeof(now));
     MoveMenuCursor(now);
@@ -317,6 +327,10 @@ bool ProcessInputEvent(SDL_Window* window, const SDL_Event& event) {
             return true;
         }
     }
+    SDL_Event copy = event;
+    if (ProcessCreatorEvent(window, copy)) {
+        return true;
+    }
     switch (event.type) {
     case SDL_EVENT_WINDOW_FOCUS_LOST: {
         std::scoped_lock lock{mouse_mutex};
@@ -372,7 +386,9 @@ bool ProcessInputEvent(SDL_Window* window, const SDL_Event& event) {
                                     (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) == 0);
         }
         if (key == SDL_SCANCODE_F12 && event.key.down && !event.key.repeat) {
-            VideoCore::RequestScreenshot(VideoCore::ScreenshotRequest::GameOnly);
+            VideoCore::RequestScreenshot(Settings().test_mouse
+                                             ? VideoCore::ScreenshotRequest::WithOverlays
+                                             : VideoCore::ScreenshotRequest::GameOnly);
         }
         UseKeyboard(true);
         // The function keys have other uses.

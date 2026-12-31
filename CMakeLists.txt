@@ -936,6 +936,12 @@ set(COMMON src/common/logging/classes.cpp
            src/deformers/test_gamepads.h
            src/deformers/port_settings.h
            src/deformers/game_code.h
+           src/deformers/creator.cpp
+           src/deformers/creator.h
+           src/deformers/creator_editor.h
+           src/deformers/creator_map.cpp
+           src/deformers/creator_map.h
+           src/deformers/creator_ui.cpp
            src/deformers/online.cpp
            src/deformers/online.h
            src/deformers/game_json.cpp

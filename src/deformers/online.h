@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <string>
 #include "common/types.h"
 
 namespace Deformers {
@@ -10,6 +11,10 @@ namespace Deformers {
 /// Connects copies of the game directly. One player hosts a local match, whose lobby is a complete
 /// server of the game, the others enter it over the network.
 void ConnectOnline(u8* image);
+
+/// Opens a match with these options, like the buttons of the menu do. No platform (0) lets the
+/// players vote.
+bool OpenMatch(u8* image, void* client, const std::string& options, u64 platform, u64 gametype);
 
 /// Port in network byte order to use for a socket that the game opens without choosing one, or 0.
 u16 TakeOnlinePort();

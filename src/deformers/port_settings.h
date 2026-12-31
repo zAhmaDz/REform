@@ -48,6 +48,9 @@ struct PortSettings {
     // F8 to F11 move the mouse right, left, up and down, to test the camera.
     bool test_mouse = false;
 
+    /// Tells in the menu how to open the map creator.
+    bool show_creator = true;
+
     bool msaa = true;
     bool temporal_aa = true;
     // Draws the scene smaller and lets the graphics card create the full image: off, dlss or fsr.

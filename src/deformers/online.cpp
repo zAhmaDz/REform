@@ -19,6 +19,7 @@
 #include "common/path_util.h"
 #include "core/libraries/net/net_upnp.h"
 #include "core/net/guest_net.h"
+#include "deformers/creator.h"
 #include "deformers/game_code.h"
 #include "deformers/game_input.h"
 #include "deformers/game_json.h"
@@ -168,6 +169,24 @@ static u64 Symbol(std::string_view name) {
     return symbol;
 }
 
+bool OpenMatch(u8* image, void* client, const std::string& options, u64 platform, u64 gametype) {
+    game_image = image;
+    void* settings = static_cast<u8*>(client) + 0x618;
+    if (!ReadGameJson(image, settings, options)) {
+        Note("The settings of the match can't be read");
+        return false;
+    }
+    // Numbers this large would be rounded in the text.
+    auto* set_number =
+        GameFunction<void PS4_SYSV_ABI(void*, const char*, u64)>(SetJsonNumber);
+    set_number(settings, "gametype", gametype);
+    if (platform != 0) {
+        set_number(settings, "platform", platform);
+    }
+    GameFunction<void PS4_SYSV_ABI(void*, u32)>(OpenLobby)(client, 1);
+    return true;
+}
+
 /// Does what choosing "Local play" in the menu does.
 static void OpenOwnLobby(void* client) {
     static constexpr auto Match = R"({
@@ -177,15 +196,7 @@ static void OpenOwnLobby(void* client) {
         "options": { "disasters": true, "closedlobby": true },
         "develop": { "dmode": false, "cloud": false }
     })";
-    void* settings = static_cast<u8*>(client) + 0x618;
-    if (!ReadGameJson(game_image, settings, Match)) {
-        Note("The settings of the match can't be read");
-        return;
-    }
-    // Numbers this large would be rounded in the text.
-    GameFunction<void PS4_SYSV_ABI(void*, const char*, u64)>(SetJsonNumber)(settings, "gametype",
-                                                                            Symbol("deathmatch"));
-    GameFunction<void PS4_SYSV_ABI(void*, u32)>(OpenLobby)(client, 1);
+    OpenMatch(game_image, client, Match, 0, Symbol("deathmatch"));
 }
 
 /// The matchmaker would have given every player an identity.
@@ -300,6 +311,11 @@ static void HideHostWorld() {
 }
 
 static void PS4_SYSV_ABI OnUpdateClient(void* client) {
+    UpdateCreatorClient(client);
+    if (Settings().online_port == 0) {
+        GameFunction<void PS4_SYSV_ABI(void*)>(UpdateClient)(client);
+        return;
+    }
     static s32 last_state = -1;
     static s32 last_connection = -1;
     static bool has_asked = false;
@@ -371,12 +387,13 @@ u16 TakeOnlinePort() {
 }
 
 void ConnectOnline(u8* image) {
+    game_image = image;
+    ReplaceByCall(image, UpdateClientCall, 5, 2, reinterpret_cast<void*>(&OnUpdateClient));
     if (Settings().online_port == 0) {
         return;
     }
-    game_image = image;
     Note("Image at {}", fmt::ptr(image));
-    ASSERT(image[UpdateClientCall] == 0xe8 && image[AskMatchmakerCall] == 0xe8);
+    ASSERT(image[AskMatchmakerCall] == 0xe8);
     constexpr std::array<u8, 6> IsTrue{0x83, 0xf8, 0x05, 0x0f, 0x94, 0xc1};
     constexpr std::array<u8, 6> Yes{0xb1, 1, 0x90, 0x90, 0x90, 0x90}; // mov cl, 1
     ASSERT(std::memcmp(image + AllowIncomingOption, IsTrue.data(), IsTrue.size()) == 0);
@@ -393,7 +410,6 @@ void ConnectOnline(u8* image) {
         ASSERT(std::memcmp(image + ClientSharesWorld, LocalMatch.data(), LocalMatch.size()) == 0);
         image[ClientSharesWorld + 3] = 0;
     }
-    ReplaceByCall(image, UpdateClientCall, 5, 2, reinterpret_cast<void*>(&OnUpdateClient));
     ReplaceByCall(image, AskMatchmakerCall, 5, 3, reinterpret_cast<void*>(&DontAskMatchmaker));
 }
 
