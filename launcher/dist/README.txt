@@ -29,6 +29,13 @@ KEYS
   setup. More players join in the main menu with the Menu button of their
   gamepad.
 
+MAP CREATOR
+  Press F6 in the main menu of the game to build your own arenas and soccer
+  fields. The keys are at the bottom of the screen while you build, Tab opens
+  the list of objects, F5 tests the map. Maps are saved in user\maps.
+  To play one with friends, choose it next to "Host a match" in the launcher.
+  Everybody needs version 1.3 or newer.
+
 PLAYING WITH FRIENDS
   Everybody needs this port with their own copy of the game.
   1. Open Friends in the launcher and press "Go online".

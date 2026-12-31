@@ -2,6 +2,19 @@
 
 All versions are on the [releases page](https://github.com/zAhmaDz/REform/releases).
 
+## 1.3 (2026-12-31)
+
+**New**
+
+- Map creator. Press F6 in the main menu, choose an arena and a mode, and fly around in it with keyboard and mouse. Place whole arenas, rocks, walls, circus pieces, cacti, abilities, decoration, starting places, goals and the ball. Turn and tilt them, put them on the ground or in the air, make them unbreakable, take the original ground away. [How it works](README.md#build-your-own-maps)
+- Own soccer fields for Form Ball: goals of both teams, the ball and the players wherever you put them.
+- Test the map while you build it with F5, play it in a normal lobby, or choose it under "Host a match" to play it online. Everybody needs version 1.3 for that.
+
+**Changed**
+
+- Joining a friend who is already playing: the game tries again by itself until there is a place, instead of stopping at "lobby is full".
+- Friends who do nothing for a minute are no longer thrown out of a match.
+
 ## 1.2.1 (2026-12-31)
 
 **Fixed**

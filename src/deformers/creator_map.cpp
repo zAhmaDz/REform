@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -274,9 +275,15 @@ std::optional<CustomMap> LoadMap(const std::string& name) {
             const auto& r = object.rotation;
             const float size =
                 std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2] + r[3] * r[3]);
-            if (!(size > 0.01f) || !std::isfinite(Length(object.position)) ||
-                object.asset.size() >= 64) {
+            const bool is_name = std::ranges::all_of(object.asset, [](unsigned char c) {
+                return std::isalnum(c) || c == '_';
+            });
+            if (!(size > 0.01f && size < 100) || !(Length(object.position) < 20000) ||
+                object.asset.empty() || object.asset.size() >= 64 || !is_name) {
                 continue;
+            }
+            if (map.objects.size() >= 500) {
+                break;
             }
             for (float& value : object.rotation) {
                 value /= size;

@@ -42,6 +42,7 @@ The game's original x86-64 code runs directly on your processor. The PS4 system 
 - **Mouse and keyboard** with keys you can change, and gamepads with Xbox button pictures
 - **Split screen** for up to four players on one PC
 - **Online with friends**, hosted by one of you: no server and no account
+- **Map creator**: build your own arenas and soccer fields with keyboard and mouse, and play them with friends
 - **Every shape, hat, face and taunt unlocked**, with outfits for each split screen player
 
 ## Status
@@ -99,6 +100,35 @@ Versions 1.0 and 1.1 can't do this yet: unpack the newest zip over your old fold
 | R | ready in the lobby | Esc | menu, back |
 | F10 | frame rate | F11 | full screen |
 | F12 | screenshot | | |
+
+## Build your own maps
+
+Press **F6** in the main menu. Choose an arena and a mode and press **Build it**. With **Only the scenery** you start without the ground of the arena and build everything yourself.
+
+| Key | Does |
+|---|---|
+| W A S D, Space, X | fly, up, down |
+| Tab | list of objects, settings of the map |
+| Left mouse | take the object you look at, place it |
+| Right mouse | put it away |
+| Wheel | turn |
+| Shift + wheel, Z + wheel | tilt |
+| Ctrl + wheel | higher, lower |
+| F or middle mouse | place it in the air instead of on the ground |
+| Alt + wheel | how far away it is in the air |
+| C | copy |
+| R | remove |
+| B | unbreakable |
+| G | grid |
+| Ctrl + Z, Ctrl + Y | undo, redo |
+| F5 | test the map, and back |
+
+The list has whole arenas, single rocks and circus pieces, walls, abilities, decoration, starting places, and for **Form Ball** the goals of both teams and the ball. Under Tab you also choose whether abilities fall from the sky, whether there are disasters, and when broken objects return.
+
+Maps save by themselves, as small files in `user\maps`. Copy one there to use the map of a friend. To play one:
+
+- **On one PC**: F6, then **Play** next to the map. It opens the usual lobby.
+- **Online**: choose it under **Host a match** in the launcher. Your friends don't need the file, but everybody needs REform 1.3 or newer.
 
 ## Play with friends
 
