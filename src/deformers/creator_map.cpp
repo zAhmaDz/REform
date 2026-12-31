@@ -59,6 +59,17 @@ using enum Category;
 constexpr const char* Piece = "actor|npc|compound";
 
 constexpr std::array Items{
+    CatalogItem{"azt_platform_butte", "Battle Butte", Whole, CatalogItem::Level},
+    CatalogItem{"azt_platform_a", "Arid Arches", Whole, CatalogItem::Level},
+    CatalogItem{"azt_platform_two_caves", "Prickly Peak", Whole, CatalogItem::Level},
+    CatalogItem{"run_platform_b", "Panic Plateau", Whole, CatalogItem::Level},
+    CatalogItem{"run_platform_c", "Chaotic Caverns", Whole, CatalogItem::Level},
+    CatalogItem{"cir_platform_carousel", "Crazy Carousel", Whole, CatalogItem::Level},
+    CatalogItem{"cir_platform_big_top", "Big Top", Whole, CatalogItem::Level},
+    CatalogItem{"cir_platform_tents", "Tipsy Tents", Whole, CatalogItem::Level},
+    CatalogItem{"run_platform_formball", "Form Ball Arena", Whole, CatalogItem::Level},
+    CatalogItem{"tut_platform_a", "Training ground", Whole, CatalogItem::Level},
+
     CatalogItem{"run_stone_a_stack_a", "Stone tower", Nature},
     CatalogItem{"run_stone_a_stack_a_short", "Stone tower, short", Nature},
     CatalogItem{"run_stone_a_stack_b", "Stone pillar", Nature},
@@ -103,7 +114,17 @@ constexpr std::array Items{
     CatalogItem{"cir_pedestal_a_block_f", "Pedestal piece F", Pieces, CatalogItem::Object, Piece},
     CatalogItem{"cir_pedestal_a_block_star_a", "Star A", Pieces, CatalogItem::Object, Piece},
     CatalogItem{"cir_pedestal_a_block_star_b", "Star B", Pieces, CatalogItem::Object, Piece},
-    CatalogItem{"azt_cactus_a_single_dynamic_a", "Loose cactus", Pieces, CatalogItem::Object,
+    CatalogItem{"azt_cactus_a_single_dynamic_a", "Loose cactus A", Pieces, CatalogItem::Object,
+                Piece},
+    CatalogItem{"azt_cactus_a_double_dynamic_a", "Loose cactus B", Pieces, CatalogItem::Object,
+                Piece},
+    CatalogItem{"azt_cactus_a_double_dynamic_b", "Loose cactus C", Pieces, CatalogItem::Object,
+                Piece},
+    CatalogItem{"azt_cactus_a_triple_dynamic_a", "Loose cactus D", Pieces, CatalogItem::Object,
+                Piece},
+    CatalogItem{"azt_cactus_a_triple_dynamic_b", "Loose cactus E", Pieces, CatalogItem::Object,
+                Piece},
+    CatalogItem{"azt_cactus_a_triple_dynamic_c", "Loose cactus F", Pieces, CatalogItem::Object,
                 Piece},
 
     CatalogItem{"ful_power_shotgun_breakable", "Shotgun", Abilities},
@@ -132,6 +153,17 @@ constexpr std::array Items{
 
     CatalogItem{"prp_banner_team_a_blue", "Blue banner", Decoration, CatalogItem::Visual},
     CatalogItem{"prp_banner_team_a_orange", "Orange banner", Decoration, CatalogItem::Visual},
+    CatalogItem{"cir_trim_a_bigtop_flag_rig", "Flag", Decoration, CatalogItem::Visual},
+    CatalogItem{"cir_trim_a_bigtop_top_rig", "Tent trim, small", Decoration, CatalogItem::Visual},
+    CatalogItem{"cir_trim_a_bigtop_mid_interior_rig", "Tent trim, inside", Decoration, CatalogItem::Visual},
+    CatalogItem{"cir_trim_a_bigtop_mid_exterior_rig", "Tent trim, outside", Decoration, CatalogItem::Visual},
+    CatalogItem{"cir_trim_a_bigtop_bottom_rig", "Tent trim, large", Decoration, CatalogItem::Visual},
+    CatalogItem{"cir_wire_a_bigtop_interior_rig", "Lights, inside", Decoration, CatalogItem::Visual},
+    CatalogItem{"cir_wire_a_bigtop_exterior", "Lights, outside", Decoration, CatalogItem::Visual},
+    CatalogItem{"cir_wire_a_tents_a_rig", "Lights A", Decoration, CatalogItem::Visual},
+    CatalogItem{"cir_wire_a_tents_b_rig", "Lights B", Decoration, CatalogItem::Visual},
+    CatalogItem{"cir_wire_a_tents_c_rig", "Lights C", Decoration, CatalogItem::Visual},
+    CatalogItem{"cir_wire_a_tents_d_rig", "Lights D", Decoration, CatalogItem::Visual},
 };
 
 std::span<const CatalogItem> Catalog() {
@@ -230,6 +262,7 @@ std::optional<CustomMap> LoadMap(const std::string& name) {
     try {
         map.platform = json.value("arena", map.platform);
         map.mode = json.value("mode", map.mode);
+        map.ground = json.value("ground", map.ground);
         map.drops = json.value("drops", map.drops);
         map.disasters = json.value("disasters", map.disasters);
         map.respawn = std::min(json.value("respawn", 0u), 600u);
@@ -270,6 +303,7 @@ bool SaveMap(const CustomMap& map) {
     json["format"] = 1;
     json["arena"] = map.platform;
     json["mode"] = map.mode;
+    json["ground"] = map.ground;
     json["drops"] = map.drops;
     json["disasters"] = map.disasters;
     json["respawn"] = map.respawn;

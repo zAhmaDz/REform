@@ -105,6 +105,8 @@ void DrawOutline(ImDrawList* list, const Projection& project, const Editor& edit
         for (const auto& [a, b] : mesh->edges) {
             project.Line(list, points[a], points[b], color, width);
         }
+    } else if (item && item->kind == CatalogItem::Level) {
+        DrawBox(list, project, object, {-90, -30, -90}, {90, 10, 90}, color, width);
     } else {
         DrawBox(list, project, object, {-6, 0, -6}, {6, 12, 6}, color, width);
     }
@@ -127,6 +129,54 @@ struct Picture {
         float depth;
     };
     std::vector<Triangle> triangles;
+    /// Rows of the same brightness instead, for large shapes.
+    struct Row {
+        float x, y, end;
+        float light;
+    };
+    std::vector<Row> rows;
+    static constexpr u32 Rows = 72;
+
+    /// Draws the triangles into rows.
+    void Simplify() {
+        std::vector<float> light(Rows * Rows);
+        for (const auto& t : triangles) { // the nearest one is the last
+            const auto [a, b, c] = t.points;
+            const float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            if (std::abs(area) < 1e-9f) {
+                continue;
+            }
+            const auto first = [](float v) {
+                return static_cast<u32>(std::clamp(v * Rows, 0.0f, Rows - 1.0f));
+            };
+            for (u32 y = first(std::min({a.y, b.y, c.y})); y <= first(std::max({a.y, b.y, c.y}));
+                 ++y) {
+                for (u32 x = first(std::min({a.x, b.x, c.x}));
+                     x <= first(std::max({a.x, b.x, c.x})); ++x) {
+                    const ImVec2 p{(x + 0.5f) / Rows, (y + 0.5f) / Rows};
+                    const float u = ((p.x - a.x) * (c.y - a.y) - (p.y - a.y) * (c.x - a.x)) / area;
+                    const float v = ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / area;
+                    if (u >= -0.02f && v >= -0.02f && u + v <= 1.02f) {
+                        light[y * Rows + x] = std::round(t.light * 20) / 20;
+                    }
+                }
+            }
+        }
+        for (u32 y = 0; y < Rows; ++y) {
+            for (u32 x = 0; x < Rows;) {
+                const u32 start = x;
+                const float value = light[y * Rows + x];
+                while (x < Rows && light[y * Rows + x] == value) {
+                    ++x;
+                }
+                if (value > 0) {
+                    rows.push_back({static_cast<float>(start) / Rows, static_cast<float>(y) / Rows,
+                                    static_cast<float>(x) / Rows, value});
+                }
+            }
+        }
+        triangles.clear();
+    }
 };
 
 Picture MakePicture(const Mesh& mesh) {
@@ -151,6 +201,9 @@ Picture MakePicture(const Mesh& mesh) {
                                      a[2] + b[2] + c[2]});
     }
     std::ranges::sort(picture.triangles, {}, &Picture::Triangle::depth);
+    if (picture.triangles.size() > 2000) {
+        picture.Simplify();
+    }
     return picture;
 }
 
@@ -164,6 +217,11 @@ ImU32 CategoryColor(const CatalogItem& item) {
         return ColorOf(item.asset);
     }
     switch (item.category) {
+    case Category::Whole:
+        return std::strncmp(item.asset, "azt", 3) == 0   ? IM_COL32(225, 140, 90, 255)
+               : std::strncmp(item.asset, "cir", 3) == 0 ? IM_COL32(235, 90, 85, 255)
+               : std::strncmp(item.asset, "run", 3) == 0 ? IM_COL32(135, 190, 110, 255)
+                                                         : IM_COL32(110, 180, 230, 255);
     case Category::Nature:
         return std::strstr(item.asset, "cactus") ? IM_COL32(110, 190, 80, 255)
                                                  : IM_COL32(200, 180, 150, 255);
@@ -193,6 +251,11 @@ void DrawPicture(ImDrawList* list, const Editor& editor, const CatalogItem& item
             };
             list->AddTriangleFilled(p(0), p(1), p(2), Shade(color, t.light));
         }
+        for (const auto& row : it->second.rows) {
+            list->AddRectFilled({at.x + row.x * size, at.y + row.y * size},
+                                {at.x + row.end * size, at.y + row.y * size + size / Picture::Rows + 0.5f},
+                                Shade(color, row.light));
+        }
         return;
     }
     const auto p = [&](float x, float y) { return ImVec2{at.x + x * size, at.y + y * size}; };
@@ -205,6 +268,13 @@ void DrawPicture(ImDrawList* list, const Editor& editor, const CatalogItem& item
         for (float y = 0.4f; y < 0.75f; y += 0.12f) {
             list->AddLine(p(0.12f, y), p(0.88f, y), color);
         }
+    } else if (item.kind == CatalogItem::Level) {
+        // An island, until its shape is known.
+        const std::array rock{p(0.1f, 0.4f), p(0.9f, 0.4f), p(0.68f, 0.66f), p(0.58f, 0.92f),
+                              p(0.42f, 0.92f), p(0.32f, 0.66f)};
+        list->AddConvexPolyFilled(rock.data(), static_cast<int>(rock.size()), Shade(color, 0.6f));
+        list->AddEllipseFilled(p(0.5f, 0.4f), {size * 0.4f, size * 0.15f}, color);
+        list->AddEllipseFilled(p(0.5f, 0.36f), {size * 0.2f, size * 0.06f}, Shade(color, 1.2f));
     } else if (asset == "ball") {
         list->AddCircleFilled(p(0.5f, 0.5f), size * 0.3f, White);
         list->AddNgonFilled(p(0.5f, 0.5f), size * 0.12f, IM_COL32(40, 30, 60, 255), 5);
@@ -329,8 +399,10 @@ private:
             ImGui::SameLine();
             Choose("Mode", mode, Modes(), +[](const Mode& m) { return m.type; });
             ImGui::PopItemWidth();
+            ImGui::Checkbox("Only the scenery, I build the ground myself", &empty);
             if (ImGui::Button("Build it", {200 * scale, 0})) {
-                open = {.name = FreeMapName(name), .platform = arena, .mode = mode};
+                open = {
+                    .name = FreeMapName(name), .platform = arena, .mode = mode, .ground = !empty};
                 session = Session::Edit;
             }
             ImGui::Separator();
@@ -444,11 +516,13 @@ private:
 
     void DrawBar(Editor& editor, ImVec2 window, float text) {
         ImDrawList* list = ImGui::GetForegroundDrawList();
-        Label(list, {window.x / 2, 10 * scale},
-              fmt::format("{}     {} objects     Grid {}     {}", editor.map.name,
-                          editor.map.objects.size(), editor.snap ? "on" : "off",
-                          editor.dirty ? "..." : "Saved"),
-              White, text);
+        // The game has its points in the middle.
+        const std::string state =
+            fmt::format("{}     {} objects     Grid {}     {}", editor.map.name,
+                        editor.map.objects.size(), editor.snap ? "on" : "off",
+                        editor.dirty ? "..." : "Saved");
+        const float width = ImGui::GetFont()->CalcTextSizeA(text, FLT_MAX, 0, state.c_str()).x;
+        Label(list, {24 * scale + width / 2, 14 * scale}, state, White, text);
         const std::string keys =
             editor.held
                 ? "Click  place     Right click  cancel     Wheel  turn     Shift+Wheel / Z+Wheel  "
@@ -457,7 +531,7 @@ private:
                   "Ctrl+Z  undo     Tab  objects     F5  test";
         Label(list, {window.x / 2, window.y - 34 * scale}, keys, White, text);
         if (editor.message_time > 0) {
-            Label(list, {window.x / 2, 44 * scale}, editor.message, Orange, text);
+            Label(list, {window.x / 2, 130 * scale}, editor.message, Orange, text * 1.2f);
         }
 
         const float size = 58 * scale;
@@ -482,30 +556,30 @@ private:
 
     void DrawCatalog(Editor& editor, ImVec2 window) {
         ImGui::SetNextWindowPos({24 * scale, 60 * scale});
-        ImGui::SetNextWindowSize({620 * scale, window.y - 200 * scale});
+        ImGui::SetNextWindowSize({710 * scale, window.y - 200 * scale});
         if (ImGui::Begin("Objects", nullptr, Fixed)) {
-            FontSize(20);
+            FontSize(18);
             for (u32 i = 0; i < CategoryNames.size(); ++i) {
                 const bool chosen = category == static_cast<Category>(i);
-                if (i % 4 != 0) {
+                if (i % 5 != 0) {
                     ImGui::SameLine();
                 }
                 ImGui::PushStyleColor(ImGuiCol_Button, chosen ? IM_COL32(225, 135, 20, 255)
                                                               : IM_COL32(92, 56, 160, 255));
-                if (ImGui::Button(CategoryNames[i], {140 * scale, 0})) {
+                if (ImGui::Button(CategoryNames[i], {126 * scale, 0})) {
                     category = static_cast<Category>(i);
                 }
                 ImGui::PopStyleColor();
             }
             ImGui::Separator();
             if (ImGui::BeginChild("items")) {
-                const ImVec2 size{136 * scale, 150 * scale};
+                const ImVec2 size{126 * scale, 146 * scale};
                 u32 column = 0;
                 for (const auto& item : Catalog()) {
                     if (item.category != category) {
                         continue;
                     }
-                    if (column++ % 4 != 0) {
+                    if (column++ % 5 != 0) {
                         ImGui::SameLine();
                     }
                     ImGui::PushID(item.asset);
@@ -515,13 +589,13 @@ private:
                         editor.menu = false;
                     }
                     ImDrawList* list = ImGui::GetWindowDrawList();
-                    DrawPicture(list, editor, item, {at.x + 14 * scale, at.y + 2 * scale},
-                                108 * scale);
-                    const float text = 14 * scale;
+                    DrawPicture(list, editor, item, {at.x + 10 * scale, at.y + 2 * scale},
+                                106 * scale);
+                    const float text = 17 * scale;
                     const ImVec2 area =
                         ImGui::GetFont()->CalcTextSizeA(text, FLT_MAX, size.x, item.name);
                     list->AddText(ImGui::GetFont(), text,
-                                  {at.x + (size.x - area.x) / 2, at.y + 112 * scale}, White,
+                                  {at.x + (size.x - area.x) / 2, at.y + 107 * scale}, White,
                                   item.name, nullptr, size.x);
                     ImGui::PopID();
                 }
@@ -546,6 +620,7 @@ private:
             if (before != editor.map.mode) {
                 editor.Say("The new mode counts from the next start of the map");
             }
+            editor.dirty |= ImGui::Checkbox("Ground of the arena", &editor.map.ground);
             editor.dirty |= ImGui::Checkbox("Falling abilities", &editor.map.drops);
             editor.dirty |= ImGui::Checkbox("Disasters", &editor.map.disasters);
             int respawn = static_cast<int>(editor.map.respawn);
@@ -594,6 +669,7 @@ private:
     char name[48]{};
     std::string arena = "azt_platform_butte";
     std::string mode = "deathmatch";
+    bool empty{};
 };
 
 } // namespace

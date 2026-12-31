@@ -43,8 +43,16 @@ constexpr std::array<u32, 2> ShowViewCalls{0x4f338f, 0x543297};
 constexpr u32 ShowView = 0x6e7850; // hands the camera of a player to the renderer
 constexpr u32 DrawHudCall = 0x54348e;
 constexpr u32 DrawHud = 0x5c60d0; // health, points and names of the players
+constexpr u32 VisibleFromCellCall = 0x748437;
+constexpr u32 VisibleFromCell = 0x6bf610; // shows what can be seen from a cell of an arena
+constexpr u32 CellCount = 0x98;
 constexpr u32 EndMatch = 0x42f9a0;
 constexpr u32 OwnPeer = 0xe27820;
+constexpr u32 SpawnLevel = 0x4269c0;
+constexpr std::array<u32, 3> CreateEntityCalls{0x426d02, 0x5058d2, 0x505076};
+constexpr u32 CreateEntity = 0x428e80; // for the host and for players online
+constexpr u32 TurnArena = 0x5971d7;
+constexpr u32 TurnArenaSize = 13;
 constexpr u32 HostGame = 0xe33410;
 constexpr u32 PhysicsSystem = 0xe24e98;
 constexpr u32 SymbolTable = 0xe142d0;
@@ -68,6 +76,8 @@ constexpr u32 NamesPerPage = 0x298;
 constexpr u32 MatchPlatform = 0x5650;
 constexpr u32 MatchState = 0x5a40;
 constexpr u32 MatchBall = 0x19288;
+constexpr u32 KillHeight = 0x19380;
+constexpr u32 KillRadius = 0x19388;
 constexpr u32 BallDelay = 0x19290; // seconds until there is a new one
 enum : s32 { StateLoading = 1, StateRunning = 5 };
 
@@ -75,6 +85,8 @@ enum : s32 { StateLoading = 1, StateRunning = 5 };
 constexpr u32 EntitySize = 0x5a0;
 constexpr u32 EntityBody = 0x10;
 constexpr u32 EntityPosition = 0x1c;
+constexpr u64 EntityIsArena = 0x10; // one of its flags
+constexpr u32 EntityRotation = 0x28;
 constexpr u32 EntityAsset = 0x200;
 constexpr u32 EntityType = 0x298;
 
@@ -99,6 +111,9 @@ constexpr u32 SceneTriggers = 0x350;
 constexpr u32 SceneTriggerCount = 0x378;
 constexpr u32 BodySize = 0x1018;
 constexpr u32 BodyMesh = 0x38;
+constexpr u32 LeaveGrid = 0x2ab890; // where the game looks for bodies that are close
+constexpr u32 EnterGrid = 0x2abc40;
+constexpr u32 MeshNodes = 0xa8;
 constexpr u32 BodyVertices = 0x3f0;
 constexpr u32 BodyEntity = 0xc78;
 constexpr u32 TriangleSize = 0x34;
@@ -227,6 +242,8 @@ static void Destroy(void* world, u64 id) {
 
 struct Body {
     u64 entity;
+    void* body;
+    void* mesh; ///< Its shape in the archive.
     const Vec3* vertices; ///< Where they are now.
     u64 num_vertices;
     const Vec3* own_vertices;
@@ -265,6 +282,8 @@ static void ForEachBody(void* world, const std::function<void(const Body&)>& fun
         }
         function({
             .entity = At<u64>(body, BodyEntity),
+            .body = body,
+            .mesh = mesh,
             .vertices = At<const Vec3*>(body, BodyVertices),
             .num_vertices = At<u64>(mesh, 8),
             .own_vertices = At<const Vec3*>(mesh, 0),
@@ -272,6 +291,135 @@ static void ForEachBody(void* world, const std::function<void(const Body&)>& fun
             .num_triangles = At<u64>(mesh, 24),
         });
     }
+}
+
+/// Sets the place of a model or camera.
+static void MoveNode(void* node, const Vec3& position, const Quat& rotation) {
+    void** functions = At<void**>(node, 0);
+    using Set = void PS4_SYSV_ABI(void*, const float*);
+    reinterpret_cast<Set*>(functions[0x70 / 8])(node, position.data());
+    reinterpret_cast<Set*>(functions[0x78 / 8])(node, rotation.data());
+}
+
+struct Transform {
+    Vec3 position{};
+    Quat rotation{0, 0, 0, 1};
+};
+/// Where the arena that is being created goes.
+static thread_local Transform arena_transform;
+
+/// Before the game loads an arena, which also creates its collision.
+static void PS4_SYSV_ABI OnTurnArena(void* node) {
+    MoveNode(node, arena_transform.position, arena_transform.rotation);
+}
+
+/// The game expects that arenas are never turned: its boxes for finding the triangles that
+/// something may touch only get moved. So put boxes around the turned ones.
+/// Returns whether the arena had a body already.
+static bool TurnBoxes(void* world, u64 id, const Quat& rotation) {
+    struct Node {
+        std::array<u16, 6> links;
+        // Along x, y, z, x + y, x + z, y + z, x - y, x - z, y - z
+        std::array<float, 9> low;
+        std::array<float, 9> high;
+    };
+    static_assert(sizeof(Node) == 0x54);
+    struct Boxes {
+        std::vector<Node> own, turned;
+    };
+    static std::map<const void*, Boxes> known;
+    const auto same = [](const std::vector<Node>& a, const Node* b, size_t count) {
+        return a.size() == count && std::memcmp(a.data(), b, count * sizeof(Node)) == 0;
+    };
+    bool found = false;
+    ForEachBody(world, [&](const Body& body) {
+        if (body.entity != id) {
+            return;
+        }
+        found = true;
+        Node* nodes = At<Node*>(body.mesh, MeshNodes);
+        const size_t count = At<u32>(body.mesh, MeshNodes + 8);
+        if (nodes == nullptr || count == 0) {
+            return;
+        }
+        Boxes& boxes = known[body.mesh];
+        if (!same(boxes.turned, nodes, count)) {
+            boxes.own.assign(nodes, nodes + count); // from the archive
+        }
+        boxes.turned = boxes.own;
+        if (std::abs(rotation[3]) < 0.99999f) {
+            for (Node& node : boxes.turned) {
+                const Node box = node;
+                node.low.fill(1e9f);
+                node.high.fill(-1e9f);
+                for (u32 corner = 0; corner < 8; ++corner) {
+                    const Vec3 p = Rotate(rotation, {corner & 1 ? box.high[0] : box.low[0],
+                                                     corner & 2 ? box.high[1] : box.low[1],
+                                                     corner & 4 ? box.high[2] : box.low[2]});
+                    const std::array along{p[0],        p[1],        p[2],
+                                           p[0] + p[1], p[0] + p[2], p[1] + p[2],
+                                           p[0] - p[1], p[0] - p[2], p[1] - p[2]};
+                    for (u32 i = 0; i < along.size(); ++i) {
+                        node.low[i] = std::min(node.low[i], along[i]);
+                        node.high[i] = std::max(node.high[i], along[i]);
+                    }
+                }
+            }
+        }
+        if (!same(boxes.turned, nodes, count)) {
+            GameFunction<void PS4_SYSV_ABI(void*)>(LeaveGrid)(body.body);
+            std::ranges::copy(boxes.turned, nodes);
+            GameFunction<void PS4_SYSV_ABI(void*)>(EnterGrid)(body.body);
+        }
+    });
+    return found;
+}
+
+/// Arenas whose bodies aren't there yet.
+struct NewArena {
+    void* world;
+    u64 id;
+    Quat rotation;
+    u32 frames;
+};
+static std::vector<NewArena> new_arenas;
+
+static void TurnNewArenas(void* world) {
+    std::erase_if(new_arenas, [world](NewArena& arena) {
+        return arena.world == world &&
+               (TurnBoxes(world, arena.id, arena.rotation) || ++arena.frames > 1200);
+    });
+}
+
+/// The game ignores the place of an arena, because its own ones are always in the middle.
+static void PS4_SYSV_ABI OnCreateEntity(Vec3 position, Quat rotation, void* world, void* entity,
+                                        u64 id, u64 asset, const char* name, u64 name_symbol,
+                                        void* parent, u64 at_once) {
+    float size = 0;
+    for (const float value : rotation) {
+        size += value * value;
+    }
+    arena_transform = {position, size > 0.98f && size < 1.02f ? rotation : Quat{0, 0, 0, 1}};
+    GameFunction<void PS4_SYSV_ABI(Vec3, Quat, void*, void*, u64, u64, const char*, u64, void*,
+                                   u64)>(CreateEntity)(
+        position, rotation, world, entity, id, asset, name, name_symbol, parent, at_once);
+    if ((At<u64>(entity, 0x10) & EntityIsArena) != 0) {
+        At<Vec3>(entity, EntityPosition) = arena_transform.position;
+        At<Quat>(entity, EntityRotation) = arena_transform.rotation;
+        std::erase_if(new_arenas, [&](const NewArena& a) { return a.world != world || a.id == id; });
+        new_arenas.push_back({world, id, arena_transform.rotation, 0});
+    }
+    arena_transform = {};
+}
+
+/// Creates an arena of the game as a part of this one.
+static u64 SpawnArena(void* world, const std::string& asset, const Vec3& position,
+                      const Quat& rotation) {
+    const u64 symbol =
+        GameFunction<u64 PS4_SYSV_ABI(void*, const char*)>(NameSymbol)(world, asset.c_str());
+    // The fixed type is much slower with some of them.
+    return GameFunction<u64 PS4_SYSV_ABI(Vec3, Quat, void*, u64, const char*, const char*, s32)>(
+        SpawnLevel)(position, rotation, world, symbol, asset.c_str(), "level|platform", 1);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -300,7 +448,8 @@ private:
     void* before;
 };
 
-static std::vector<u64> requested;
+static std::vector<u64> requested; // not there yet
+static std::set<u64> known_archives;
 
 static void LoadArchive(std::string_view name) {
     ArchiveMemory memory;
@@ -312,6 +461,16 @@ static void LoadArchive(std::string_view name) {
         return;
     }
     requested.push_back(symbol);
+}
+
+/// Whether the archive is there. Asks for it the first time.
+static bool HasArchive(std::string_view name) {
+    const u64 symbol = GameSymbol(name);
+    if (known_archives.insert(symbol).second) {
+        LoadArchive(name);
+        return false;
+    }
+    return !std::ranges::contains(requested, symbol);
 }
 
 static bool FinishArchives() {
@@ -391,8 +550,18 @@ void Editor::Redo() {
     }
 }
 
+static bool IsArena(const std::string& asset) {
+    const CatalogItem* item = FindItem(asset);
+    return item && item->kind == CatalogItem::Level;
+}
+
 void Editor::Take(const std::string& asset) {
     Drop();
+    if (IsArena(asset) && (asset == map.platform ||
+                           std::ranges::contains(map.objects, asset, &MapObject::asset))) {
+        Say("A map can have each arena only once");
+        return;
+    }
     Quat rotation{0, 0, 0, 1};
     if (asset.starts_with("goal")) {
         // Looks at the player.
@@ -437,6 +606,14 @@ struct LiveObject {
     bool has_visual{};
 };
 static std::map<u32, LiveObject> live;
+static u64 ground; // the arena of the map
+
+struct Samples {
+    std::vector<LiveObject> shown;
+    std::set<const CatalogItem*> tried;
+    u32 frames = 0;
+};
+static Samples samples;
 
 constexpr const char* BlueNet = "run_netting_a_blue_goal";
 constexpr const char* OrangeNet = "run_netting_a_red_goal";
@@ -471,6 +648,8 @@ static LiveObject Create(void* world, const MapObject& object, const CustomMap& 
         result.ids.push_back(Spawn(world, object.asset, item ? item->type : "actor|npc",
                                    object.position, object.rotation));
         SetDurability(world, result.ids.back(), object, map);
+    } else if (kind == CatalogItem::Level) {
+        result.ids.push_back(SpawnArena(world, object.asset, object.position, object.rotation));
     } else if (kind == CatalogItem::Visual) {
         SpawnVisual(world, object.asset, object.position, object.rotation);
         result.has_visual = true;
@@ -522,8 +701,37 @@ static void Remove(void* world, const LiveObject& object) {
     }
 }
 
+/// The game takes players out who are below or far from its own arena.
+static void SetLimits(void* world, const CustomMap& map) {
+    static void* known_world = nullptr;
+    static float height, radius;
+    if (live.empty() || world != known_world) {
+        known_world = world;
+        height = At<float>(world, KillHeight);
+        radius = At<float>(world, KillRadius);
+    }
+    float lowest = height, farthest = radius;
+    for (const auto& object : map.objects) {
+        const bool is_arena = IsArena(object.asset);
+        lowest = std::min(lowest, object.position[1] - (is_arena ? 60.0f : 40.0f));
+        farthest = std::max(farthest, std::hypot(object.position[0], object.position[2]) +
+                                          (is_arena ? 350.0f : 120.0f));
+    }
+    At<float>(world, KillHeight) = lowest;
+    At<float>(world, KillRadius) = farthest;
+}
+
 /// Makes the match look like the map.
 static void Synchronize(void* world, const CustomMap& map) {
+    const bool has_ground = FindEntity(world, ground) != nullptr;
+    if (has_ground && !map.ground) {
+        Destroy(world, ground);
+    } else if (!has_ground && map.ground) {
+        ground = SpawnArena(world, map.platform, {}, {0, 0, 0, 1});
+    }
+
+    SetLimits(world, map);
+    std::set<std::string> removed;
     std::map<u32, const MapObject*> wanted;
     for (const auto& object : map.objects) {
         wanted[object.key] = &object;
@@ -534,21 +742,34 @@ static void Synchronize(void* world, const CustomMap& map) {
             return false;
         }
         Remove(world, entry.second);
+        removed.insert(entry.second.object.asset);
         return true;
     });
     for (const auto& [key, object] : wanted) {
-        if (!live.contains(key)) {
-            live.emplace(key, Create(world, *object, map));
+        if (live.contains(key)) {
+            continue;
         }
+        // An arena keeps its number, so the next one has to wait until the last one is gone.
+        if (IsArena(object->asset) &&
+            (!HasArchive(object->asset) || removed.contains(object->asset) ||
+             std::ranges::any_of(samples.shown, [&](const LiveObject& sample) {
+                 return sample.object.asset == object->asset;
+             }))) {
+            continue;
+        }
+        live.emplace(key, Create(world, *object, map));
     }
 }
 
 /// Also removes what is left of objects that broke.
 static void RemoveAll(void* world) {
-    for (const auto& [key, object] : live) {
-        Remove(world, object);
-    }
-    live.clear();
+    std::erase_if(live, [&](const auto& entry) {
+        if (IsArena(entry.second.object.asset)) {
+            return false; // can't break
+        }
+        Remove(world, entry.second);
+        return true;
+    });
     std::vector<u64> rest;
     ForEachEntity(world, [&](u64 id, void* entity) {
         const char* type = reinterpret_cast<const char*>(static_cast<u8*>(entity) + EntityType);
@@ -596,6 +817,15 @@ static Mesh ReadMesh(const Body& body) {
     for (const auto& [a, b] : edges) {
         mesh.edges.push_back({a, b});
     }
+    // Short edges don't matter for something as large as an arena.
+    constexpr size_t MaxEdges = 2500;
+    if (mesh.edges.size() > MaxEdges) {
+        std::ranges::nth_element(mesh.edges, mesh.edges.begin() + MaxEdges, std::greater{},
+                                 [&](const std::array<u32, 2>& edge) {
+                                     return Length(mesh.vertices[edge[0]] - mesh.vertices[edge[1]]);
+                                 });
+        mesh.edges.resize(MaxEdges);
+    }
     return mesh;
 }
 
@@ -604,51 +834,58 @@ static void CollectMeshes(void* world, Editor& editor) {
     std::map<u64, u64> missing;
     ForEachEntity(world, [&](u64 id, void* entity) {
         const u64 asset = At<u64>(entity, EntityAsset);
-        if (id != 0 && !editor.meshes.contains(asset)) {
+        if (id != ground && !editor.meshes.contains(asset)) {
             missing.emplace(id, asset);
         }
     });
     if (missing.empty()) {
         return;
     }
+    std::map<u64, Body> bodies; // the most detailed ones
     ForEachBody(world, [&](const Body& body) {
         const auto it = missing.find(body.entity);
-        if (it != missing.end() && body.num_vertices > 3 && body.num_vertices < 20000) {
-            editor.meshes.emplace(it->second, ReadMesh(body));
+        if (it != missing.end() && body.num_vertices > 3 && body.num_vertices < 60000) {
+            const auto [best, is_new] = bodies.emplace(it->second, body);
+            if (!is_new && best->second.num_vertices < body.num_vertices) {
+                best->second = body;
+            }
         }
     });
+    for (const auto& [asset, body] : bodies) {
+        editor.meshes.emplace(asset, ReadMesh(body));
+    }
 }
 
 /// Creates each kind of object once far away, to learn its shape.
 static void SampleShapes(void* world, Editor& editor) {
-    struct Sample {
-        const CatalogItem* item;
-        u64 id;
-    };
-    static std::vector<Sample> samples;
-    static std::set<const CatalogItem*> tried;
-    static u32 frames = 0;
     constexpr u32 Patience = 60; // the shape of loose objects comes later
-    if (++frames < Patience && std::ranges::any_of(samples, [&](const Sample& sample) {
-            return !editor.MeshOf(sample.item->asset);
+    if (++samples.frames < Patience &&
+        std::ranges::any_of(samples.shown, [&](const LiveObject& sample) {
+            return !editor.MeshOf(sample.object.asset);
         })) {
         return;
     }
-    frames = 0;
-    for (const auto& sample : std::exchange(samples, {})) {
-        Destroy(world, sample.id);
+    samples.frames = 0;
+    for (const auto& sample : std::exchange(samples.shown, {})) {
+        Remove(world, sample);
     }
     editor.loading = 0;
     for (const auto& item : Catalog()) {
-        if (item.kind != CatalogItem::Object || tried.contains(&item) ||
-            editor.MeshOf(item.asset)) {
+        // Arenas take a lot of memory, so only those that are used.
+        const bool has_shape =
+            item.kind == CatalogItem::Object || item.kind == CatalogItem::Visual ||
+            (item.kind == CatalogItem::Level && editor.held && editor.held->asset == item.asset &&
+             HasArchive(item.asset));
+        if (!has_shape || samples.tried.contains(&item) || editor.MeshOf(item.asset)) {
             continue;
         }
-        if (samples.size() < 6) {
-            tried.insert(&item);
-            const float x = 60.0f * static_cast<float>(samples.size());
-            samples.push_back(
-                {&item, Spawn(world, item.asset, item.type, {900 + x, 700, 900}, {0, 0, 0, 1})});
+        if (samples.shown.size() < 6) {
+            samples.tried.insert(&item);
+            const float x = 60.0f * static_cast<float>(samples.shown.size());
+            const Vec3 far_away = item.kind == CatalogItem::Level ? Vec3{3000, 1000, 3000}
+                                                                  : Vec3{900 + x, 700, 900};
+            samples.shown.push_back(
+                Create(world, {.asset = item.asset, .position = far_away}, {}));
         } else {
             ++editor.loading;
         }
@@ -757,11 +994,11 @@ static void Edit(void* world, float seconds, Editor& editor) {
     const Vec3 from = editor.camera.position;
     const Vec3 direction = editor.camera.Forward();
     const Hit hit = Look(world, from, direction,
-                         [&](u64 entity) { return entity == 0 || keys.contains(entity); });
+                         [&](u64 entity) { return entity == ground || keys.contains(entity); });
     editor.pointed = 0;
     if (!editor.held && !editor.menu) {
         float nearest = hit.distance;
-        if (hit.entity != 0) {
+        if (hit.entity != ground) {
             editor.pointed = keys[hit.entity];
         }
         for (const auto& object : editor.map.objects) {
@@ -806,9 +1043,11 @@ static void Edit(void* world, float seconds, Editor& editor) {
             }
         }
         const Mesh* mesh = editor.MeshOf(held.asset);
-        const Vec3 anchor = mesh ? mesh->Anchor() : Vec3{};
-        const bool on_ground = !editor.floating && hit.distance < 1000;
-        Vec3 target = from + direction * (on_ground ? hit.distance : editor.distance);
+        const bool is_arena = IsArena(held.asset);
+        const Vec3 anchor = mesh && !is_arena ? mesh->Anchor() : Vec3{};
+        const bool on_ground = !editor.floating && !is_arena && hit.distance < 1000;
+        Vec3 target =
+            from + direction * (on_ground ? hit.distance : editor.distance * (is_arena ? 5 : 1));
         if (editor.snap) {
             const auto snap = [&](float& v) { v = std::round(v / editor.grid) * editor.grid; };
             snap(target[0]);
@@ -817,15 +1056,15 @@ static void Edit(void* world, float seconds, Editor& editor) {
                 snap(target[1]);
             } else if (hit.normal[1] > 0.3f) {
                 // The ground may have another height there.
-                const Hit ground = Look(world, {target[0], target[1] + 12, target[2]}, {0, -1, 0},
-                                        [&](u64 id) { return id == 0 || keys.contains(id); });
-                if (ground.distance < 40) {
-                    target[1] += 12 - ground.distance;
+                const Hit below = Look(world, {target[0], target[1] + 12, target[2]}, {0, -1, 0},
+                                        [&](u64 id) { return id == ground || keys.contains(id); });
+                if (below.distance < 40) {
+                    target[1] += 12 - below.distance;
                 }
             }
         }
         target[1] += editor.height;
-        if (mesh && Length(Vec3{held.rotation[0], 0, held.rotation[2]}) > 0.01f) {
+        if (mesh && !is_arena && Length(Vec3{held.rotation[0], 0, held.rotation[2]}) > 0.01f) {
             // Tilted, so another part is the lowest one.
             float lowest = 1e9f;
             for (const auto& vertex : mesh->vertices) {
@@ -848,7 +1087,7 @@ static void Edit(void* world, float seconds, Editor& editor) {
                 object.key = editor.next_key++;
                 editor.map.objects.push_back(object);
                 editor.dirty = true;
-                if (!editor.held_is_new) {
+                if (!editor.held_is_new || IsArena(object.asset)) {
                     editor.held.reset();
                 }
             }
@@ -882,8 +1121,10 @@ static void Edit(void* world, float seconds, Editor& editor) {
             if (const MapObject* object = editor.Find(editor.pointed)) {
                 const MapObject copy = *object;
                 editor.Take(copy.asset);
-                editor.held->rotation = copy.rotation;
-                editor.held->unbreakable = copy.unbreakable;
+                if (editor.held) {
+                    editor.held->rotation = copy.rotation;
+                    editor.held->unbreakable = copy.unbreakable;
+                }
             }
         } else if (key == SDL_SCANCODE_DELETE || key == SDL_SCANCODE_BACKSPACE ||
                    key == SDL_SCANCODE_R) {
@@ -960,10 +1201,12 @@ static void StartSession(Session session, CustomMap map) {
     editor.redo.clear();
     editor.camera = {};
     editor.input = {};
+    samples = {};
     applied = false;
     frames_in_menu = 0;
     session_runs = true;
     live.clear();
+    ground = 0;
     originals.clear();
 }
 
@@ -1051,6 +1294,22 @@ static void AdoptOriginals(Editor& editor) {
         }
         object.key = editor.next_key++;
         editor.map.objects.push_back(object);
+    }
+    editor.dirty = true;
+}
+
+/// Something to stand on in a map without ground.
+static void AddFirstFloor(Editor& editor) {
+    for (s32 x = -1; x <= 1; ++x) {
+        for (s32 z = -2; z <= 2; ++z) {
+            editor.map.objects.push_back({
+                .asset = "tst_phy_breakables_a_misc_wall_lrg",
+                .position = {static_cast<float>(x) * 68, 0, static_cast<float>(z) * 41},
+                .rotation = AxisRotation({1, 0, 0}, 1.5707963f),
+                .unbreakable = true,
+                .key = editor.next_key++,
+            });
+        }
     }
     editor.dirty = true;
 }
@@ -1143,6 +1402,22 @@ static u32 PS4_SYSV_ABI OnFindStart(void* world, u64 team, float* radius, float*
             }
         }
     }
+    if (starts.empty() && !editor.map.ground) {
+        // Somewhere where they don't fall.
+        for (const bool only_safe : {true, false}) {
+            for (const auto& object : editor.map.objects) {
+                const CatalogItem* item = FindItem(object.asset);
+                if (item && (item->kind == CatalogItem::Level ||
+                             (item->kind == CatalogItem::Object &&
+                              (object.unbreakable || !only_safe)))) {
+                    starts.push_back(&object);
+                }
+            }
+            if (!starts.empty()) {
+                break;
+            }
+        }
+    }
     if (starts.empty()) {
         return result;
     }
@@ -1190,11 +1465,17 @@ static void UpdateSession(void* world, float seconds) {
     static void* last_world = nullptr;
     static s32 last_state = -1;
     if (world != last_world) {
+        known_archives.clear();
         for (const char* archive : Archives) {
-            LoadArchive(archive);
+            HasArchive(archive);
         }
         if (editor.map.mode == "form_ball" || editor.map.HasGoals()) {
-            LoadArchive("run_platform_formball");
+            HasArchive("run_platform_formball");
+        }
+        for (const auto& object : editor.map.objects) {
+            if (IsArena(object.asset)) {
+                HasArchive(object.asset);
+            }
         }
     }
     if (world != last_world || state != last_state) {
@@ -1206,6 +1487,7 @@ static void UpdateSession(void* world, float seconds) {
             // The game starts with an empty arena for each round.
             applied = false;
             live.clear();
+            ground = 0;
         }
         last_world = world;
         last_state = state;
@@ -1219,7 +1501,11 @@ static void UpdateSession(void* world, float seconds) {
             return;
         }
         if (editor.session == Session::Edit && editor.map.objects.empty() && editor.undo.empty()) {
-            AdoptOriginals(editor);
+            if (editor.map.ground) {
+                AdoptOriginals(editor);
+            } else {
+                AddFirstFloor(editor);
+            }
         }
         originals.clear();
         Synchronize(world, editor.map);
@@ -1263,6 +1549,7 @@ static void UpdateSession(void* world, float seconds) {
 }
 
 static void PS4_SYSV_ABI OnUpdateMatch(float seconds, void* world) {
+    TurnNewArenas(world);
     GameFunction<void PS4_SYSV_ABI(float, void*)>(UpdateMatch)(seconds, world);
     if (session_runs) {
         UpdateSession(world, seconds);
@@ -1276,14 +1563,30 @@ static void PS4_SYSV_ABI OnShowView(void* view, u64 index) {
         std::scoped_lock lock{editor.mutex};
         if (editor.session == Session::Edit && editor.ready && !editor.testing) {
             const auto rotation = editor.camera.Rotation();
-            void** functions = At<void**>(view, 0);
-            using Set = void PS4_SYSV_ABI(void*, const float*);
-            reinterpret_cast<Set*>(functions[0x70 / 8])(view, editor.camera.position.data());
-            reinterpret_cast<Set*>(functions[0x78 / 8])(view, rotation.data());
+            MoveNode(view, editor.camera.position, rotation);
             editor.camera.fov = At<float>(view, 0x98);
         }
     }
     GameFunction<void PS4_SYSV_ABI(void*, u64)>(ShowView)(view, index);
+}
+
+/// An arena knows what can be seen from where a camera can be in the game. Outside of there
+/// nothing would be drawn: show everything instead.
+static s32 PS4_SYSV_ABI OnVisibleFromCell(void* position, void* cells, u64 index, void* cache,
+                                          void* objects, void* instances, void* lights) {
+    const s32 inside =
+        GameFunction<s32 PS4_SYSV_ABI(void*, void*, u64, void*, void*, void*, void*)>(
+            VisibleFromCell)(position, cells, index, cache, objects, instances, lights);
+    static thread_local bool found;
+    found = (index != 0 && found) || inside != 0;
+    if (!found && index + 1 == At<u64>(cells, CellCount)) {
+        for (void* bits : {objects, instances, lights}) {
+            if (bits != nullptr) {
+                std::fill_n(At<u32*>(bits, 8), At<u64>(bits, 0x10), ~0u);
+            }
+        }
+    }
+    return inside;
 }
 
 static void PS4_SYSV_ABI OnDrawHud(void* view) {
@@ -1390,6 +1693,7 @@ static void RunCommand(void* world, const std::string& line) {
         // edit ARENA MODE NAME
         CustomMap map;
         in >> map.platform >> map.mode >> map.name;
+        map.ground = !map.name.starts_with("empty");
         if (const auto saved = LoadMap(map.name)) {
             map = *saved;
         }
@@ -1421,6 +1725,23 @@ static void RunCommand(void* world, const std::string& line) {
     } else if (command == "leave") {
         std::scoped_lock lock{editor.mutex};
         editor.leave = true;
+    } else if (command == "plat" && world) {
+        std::string asset, type;
+        Vec3 position{};
+        in >> asset >> type >> position[0] >> position[1] >> position[2];
+        float angle{};
+        in >> angle;
+        const u64 id =
+            SpawnArena(world, asset, position, AxisRotation({0, 1, 0}, angle * 0.0174533f));
+        Log() << fmt::format("plat {:x}", id) << std::endl;
+    } else if (command == "load") {
+        std::string name;
+        in >> name;
+        LoadArchive(name);
+    } else if (command == "kill" && world) {
+        u64 id{};
+        in >> std::hex >> id;
+        Destroy(world, id);
     } else if (command == "take") {
         std::scoped_lock lock{editor.mutex};
         std::string asset;
@@ -1437,7 +1758,7 @@ static void RunCommand(void* world, const std::string& line) {
                              editor.camera.fov)
               << std::endl;
         for (const auto& item : Catalog()) {
-            if (item.kind == CatalogItem::Object && !editor.MeshOf(item.asset)) {
+            if (item.kind <= CatalogItem::Visual && !editor.MeshOf(item.asset)) {
                 Log() << "no shape: " << item.asset << std::endl;
             }
         }
@@ -1489,6 +1810,7 @@ static void Intercept(u8* image, u32 call, u32 before, u32 stub, void* target) {
 
 void ConnectCreator(u8* image) {
     game_image = image;
+    ReplaceByCall(image, TurnArena, TurnArenaSize, 25, reinterpret_cast<void*>(&OnTurnArena));
     Log() << fmt::format("image {}", fmt::ptr(image)) << std::endl;
     for (u32 i = 0; i < UpdateMatchCalls.size(); ++i) {
         Intercept(image, UpdateMatchCalls[i], UpdateMatch, 13 + i,
@@ -1506,6 +1828,12 @@ void ConnectCreator(u8* image) {
         Intercept(image, FindStartCalls[i], FindStart, 20 + i,
                   reinterpret_cast<void*>(&OnFindStart));
     }
+    for (u32 i = 0; i < CreateEntityCalls.size(); ++i) {
+        Intercept(image, CreateEntityCalls[i], CreateEntity, 27 + i,
+                  reinterpret_cast<void*>(&OnCreateEntity));
+    }
+    Intercept(image, VisibleFromCellCall, VisibleFromCell, 26,
+              reinterpret_cast<void*>(&OnVisibleFromCell));
     Intercept(image, DrawHudCall, DrawHud, 24, reinterpret_cast<void*>(&OnDrawHud));
     Intercept(image, SpawnBallCall, SpawnEntity, 22, reinterpret_cast<void*>(&OnSpawnBall));
 

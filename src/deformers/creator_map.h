@@ -30,9 +30,12 @@ Quat Inverse(const Quat& q);
 Vec3 Rotate(const Quat& q, const Vec3& v);
 Quat AxisRotation(const Vec3& axis, float angle);
 
-enum class Category : u32 { Nature, Circus, Walls, Pieces, Abilities, Soccer, Starts, Decoration };
-constexpr std::array CategoryNames{"Rocks & cacti", "Circus",  "Walls & floors", "Loose pieces",
-                                   "Abilities",     "Soccer",  "Start points",   "Decoration"};
+enum class Category : u32 {
+    Whole, Nature, Circus, Walls, Pieces, Abilities, Soccer, Starts, Decoration
+};
+constexpr std::array CategoryNames{"Whole arenas", "Rocks & cacti", "Circus",
+                                   "Walls & floors", "Loose pieces", "Abilities",
+                                   "Soccer", "Start points", "Decoration"};
 
 /// What a map is built from.
 struct CatalogItem {
@@ -41,6 +44,7 @@ struct CatalogItem {
         Visual,   ///< Only the players' side of the game has it.
         Goal,     ///< Scores when the ball gets in.
         Marker,   ///< Nothing to see in a match.
+        Level,    ///< A whole arena, which a map can only have once.
     };
     const char* asset; ///< Name in the game, or our own one for goals and markers.
     const char* name;
@@ -80,6 +84,7 @@ struct CustomMap {
     std::string name;
     std::string platform = "azt_platform_butte";
     std::string mode = "deathmatch";
+    bool ground = true;     ///< Or else there is only the scenery of the arena.
     bool drops = true;      ///< Abilities and strands that fall from the sky.
     bool disasters = false; ///< Events like a tilting arena.
     u32 respawn = 0;        ///< Seconds until broken objects return, or 0 for never.

@@ -270,6 +270,7 @@ static bool SDLCALL OnWindowMessage(void* window, MSG* msg) {
     }
     static float x, y;
     SDL_Event event{};
+    event.motion.windowID = SDL_GetWindowID(static_cast<SDL_Window*>(window));
     if (msg->message == WM_APP + 1) {
         x = static_cast<float>(LOWORD(msg->lParam));
         y = static_cast<float>(HIWORD(msg->lParam));
@@ -287,6 +288,8 @@ static bool SDLCALL OnWindowMessage(void* window, MSG* msg) {
         event.button.which = TestMouseId;
         event.button.button = static_cast<Uint8>(msg->wParam);
         event.button.down = down;
+        event.button.x = x;
+        event.button.y = y;
     }
     ProcessInputEvent(static_cast<SDL_Window*>(window), event);
     return false;

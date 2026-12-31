@@ -5,6 +5,7 @@
 
 #include <imgui.h>
 #include "core/debug_state.h"
+#include "deformers/port_settings.h"
 #include "core/emulator_settings.h"
 #include "core/kernel/kernel.h"
 #include "imgui_impl_sdl3.h"
@@ -627,7 +628,7 @@ static void UpdateMouseData() {
 
         // (Optional) Fallback to provide mouse position when focused (SDL_EVENT_MOUSE_MOTION
         // already provides this when hovered or captured)
-        if (bd->mouse_buttons_down == 0) {
+        if (bd->mouse_buttons_down == 0 && !Deformers::Settings().test_mouse) {
             // Single-viewport mode: mouse position in client window coordinates (io.MousePos is
             // (0,0) when the mouse is on the upper-left corner of the app window)
             float mouse_x_global, mouse_y_global;
