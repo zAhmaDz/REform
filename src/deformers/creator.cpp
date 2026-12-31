@@ -97,7 +97,11 @@ constexpr u32 BounceSettingCall = 0x5d4ea4;
 constexpr u32 KillHeight = 0x19380;
 constexpr u32 KillRadius = 0x19388;
 constexpr u32 BallDelay = 0x19290; // seconds until there is a new one
-enum : s32 { StateLoading = 1, StateRunning = 5 };
+enum : s32 { StateLoading = 1, StatePlayersLoad = 2, StateRunning = 5 };
+constexpr u32 WorldFlags = 0x770;
+constexpr u32 WorldParent = 0x808;
+constexpr u32 WorldTasks = 0xca0; // size of the queue
+constexpr u32 WorldRunsTask = 0xcb0;
 
 // Fields of an entity.
 constexpr u32 EntitySize = 0x5a0;
@@ -1397,6 +1401,24 @@ static void ShareMap(const Editor& editor) {
     shared_map = std::move(map);
 }
 
+static s32 StateOfClient(void* world) {
+    const s32 state = At<s32>(world, ClientState);
+    return state == ClientStateIsNext ? At<s32>(world, ClientState + 4) : state;
+}
+
+/// The players' side makes a ground of its own. It misses that the host has none while it loads.
+static void RemoveClientGround(void* world, u64 platform) {
+    if (StateOfClient(world) < ClientHasArena) {
+        return;
+    }
+    void* own_ground = FindEntity(world, 0);
+    if (own_ground && At<u64>(own_ground, EntityAsset) == platform) {
+        using Remove = void PS4_SYSV_ABI(void*, u64);
+        reinterpret_cast<Remove*>(At<void**>(world, 0)[0x20 / 8])(world, 0);
+        Log() << "removed the ground for the players" << std::endl;
+    }
+}
+
 /// Builds the arenas of a map in the world that the players of this copy see.
 static void UpdateSharedMap(void* world, bool is_host) {
     static void* last_world = nullptr;
@@ -1408,10 +1430,7 @@ static void UpdateSharedMap(void* world, bool is_host) {
         return;
     }
     TurnNewArenas(world);
-    s32 state = At<s32>(world, ClientState);
-    if (state == ClientStateIsNext) {
-        state = At<s32>(world, ClientState + 4);
-    }
+    const s32 state = StateOfClient(world);
     if (is_new || state < ClientHasArena) {
         built = false;
     }
@@ -1451,6 +1470,12 @@ static void UpdateSharedMap(void* world, bool is_host) {
     if (map.header.has_goals) {
         has_all &= HasArchive("run_platform_formball");
     }
+    for (const auto& arena : Arenas()) {
+        // The objects of the match may use it after its ground is gone.
+        if (GameSymbol(arena.platform) == map.header.platform) {
+            has_all &= HasArchive(arena.platform);
+        }
+    }
     for (const auto& [name, piece] : pieces) {
         has_all &= HasArchive(name);
     }
@@ -1464,10 +1489,6 @@ static void UpdateSharedMap(void* world, bool is_host) {
         return;
     }
     built = true;
-    if (own_ground && !map.header.has_ground) {
-        using Remove = void PS4_SYSV_ABI(void*, u64);
-        reinterpret_cast<Remove*>(At<void**>(world, 0)[0x20 / 8])(world, 0);
-    }
     u64 id = FirstOwnId;
     for (const auto& [name, piece] : pieces) {
         // As if the host had told about it.
@@ -1525,6 +1546,16 @@ void UpdateCreatorClient(void* client) {
             ShareMap(editor);
         }
         UpdateSharedMap(game, Settings().online_host);
+        std::scoped_lock shared_lock{shared_mutex};
+        if (game && shared_map.header.is_own && !shared_map.header.has_ground) {
+            RemoveClientGround(game, shared_map.header.platform);
+        }
+    } else if (game && session_runs) {
+        auto& editor = GetEditor();
+        std::scoped_lock lock{editor.mutex};
+        if (editor.session == Session::Play && !editor.map.ground) {
+            RemoveClientGround(game, GameSymbol(editor.map.platform));
+        }
     }
     if (!At<void*>(game_image, HostGame)) {
         RunTestCommands(nullptr);
@@ -1751,6 +1782,17 @@ static u64 PS4_SYSV_ABI OnSpawnBall(void* world, const char* name, u64 asset, co
         world, name, asset, type, position, rotation, velocity, spin, a, b, c, d, e, f);
 }
 
+/// Whether the game still has something to do for its arena. It places it twice while it loads, and
+/// a ground that is taken away between that would come back.
+static bool HasTasks(void* world) {
+    void* parent = At<void*>(world, WorldParent);
+    while (parent != nullptr && (At<u8>(parent, WorldFlags) & 0x40) != 0) {
+        world = parent;
+        parent = At<void*>(world, WorldParent);
+    }
+    return At<u64>(world, WorldTasks) != 0 || (At<u8>(world, WorldRunsTask) & 1) != 0;
+}
+
 static void UpdateSession(void* world, float seconds) {
     auto& editor = GetEditor();
     std::scoped_lock lock{editor.mutex};
@@ -1792,7 +1834,9 @@ static void UpdateSession(void* world, float seconds) {
         return;
     }
     if (!applied) {
-        if (!loaded) {
+        // If the ground is taken away while players still load it, they keep seeing it.
+        if (!loaded ||
+            (editor.session == Session::Play && (state <= StatePlayersLoad || HasTasks(world)))) {
             return;
         }
         if (editor.session == Session::Edit && editor.map.objects.empty() && editor.undo.empty()) {
