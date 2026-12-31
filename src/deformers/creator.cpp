@@ -26,6 +26,10 @@
 #include "deformers/port_settings.h"
 #include "imgui/renderer/imgui_core.h"
 
+#include <windows.h>
+#undef far
+#undef near
+
 namespace Deformers {
 
 // Addresses in version 1.05 of the game.
@@ -1580,16 +1584,39 @@ static void AddFirstFloor(Editor& editor) {
     editor.dirty = true;
 }
 
+/// Memory behind this address, or null. Where the system puts it by itself is different every time.
+static u8* AllocateBehind(const u8* address, size_t size) {
+    constexpr u64 Step = 0x10000;
+    u64 at = reinterpret_cast<u64>(address);
+    MEMORY_BASIC_INFORMATION info;
+    while (VirtualQuery(reinterpret_cast<void*>(at), &info, sizeof(info)) != 0) {
+        const u64 end = reinterpret_cast<u64>(info.BaseAddress) + info.RegionSize;
+        const u64 start = (at + Step - 1) & ~(Step - 1);
+        if (info.State == MEM_FREE && start + size <= end) {
+            if (void* memory = VirtualAlloc(reinterpret_cast<void*>(start), size,
+                                            MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)) {
+                return static_cast<u8*>(memory);
+            }
+        }
+        at = end;
+    }
+    return nullptr;
+}
+
 /// Tells the game that the ball is in a goal, which it only expects at the places of its own.
 static void Score(void* world, u32 team) {
     // The game finds the goal by its number. This number leads to our memory instead of its own.
-    static u8* fake = new u8[2 * SceneSize]{};
     static std::array<u8, TriggerSize> trigger{};
+    static u8* fake = nullptr;
     u8* scenes = Scenes();
+    if (fake < scenes) {
+        fake = AllocateBehind(scenes, 2 * SceneSize);
+    }
     const s64 distance = fake + SceneSize - scenes;
     const s64 index = distance / SceneSize;
-    if (distance < 0 || index >= 0xffffffff) {
-        Log() << "no place for a goal" << std::endl;
+    if (!fake || distance < 0 || index >= 0xffffffff) {
+        Log() << fmt::format("no place for a goal, {} {}", fmt::ptr(fake), fmt::ptr(scenes))
+              << std::endl;
         return;
     }
     u8* scene = scenes + index * SceneSize;
