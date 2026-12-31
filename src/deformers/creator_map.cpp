@@ -168,6 +168,12 @@ const CatalogItem* FindItem(std::string_view asset) {
     return it != Items.end() ? &*it : nullptr;
 }
 
+bool CanBreak(std::string_view asset) {
+    const CatalogItem* item = FindItem(asset);
+    return item && item->kind == CatalogItem::Object && item->category != Abilities &&
+           std::string_view{item->type} == CatalogItem::Breakable;
+}
+
 std::span<const Arena> Arenas() {
     static constexpr std::array Known{
         Arena{"azt_platform_butte", "Battle Butte"},

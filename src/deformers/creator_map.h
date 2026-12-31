@@ -57,6 +57,8 @@ struct CatalogItem {
 };
 std::span<const CatalogItem> Catalog();
 const CatalogItem* FindItem(std::string_view asset);
+/// Whether the map decides if and for how long it breaks. Abilities have to, to be taken.
+bool CanBreak(std::string_view asset);
 
 /// Size of the box that the ball has to enter. The goal opens towards +z, its floor is at y = 0.
 constexpr Vec3 GoalSize{60.0f, 32.0f, 16.0f};

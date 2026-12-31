@@ -624,6 +624,9 @@ constexpr const char* OrangeGlow = "fx_formball_goal_base_red_rig";
 constexpr float FieldGoal = 268; // distance of the goals on the field that they are made for
 
 static void SetDurability(void* world, u64 id, const MapObject& object, const CustomMap& map) {
+    if (!CanBreak(object.asset)) {
+        return;
+    }
     void* entity = FindEntity(world, id);
     void* records = entity ? At<void*>(entity, EntityDurabilities) : nullptr;
     const u64 index = entity ? At<u64>(entity, EntityDurability) : ~0ull;
@@ -1142,9 +1145,13 @@ static void Edit(void* world, float seconds, Editor& editor) {
                 });
             }
         } else if (key == SDL_SCANCODE_B) {
-            if (editor.held) {
+            const MapObject* chosen =
+                editor.held ? &*editor.held : editor.Find(editor.pointed);
+            if (chosen && !CanBreak(chosen->asset)) {
+                editor.Say("This is no object that breaks");
+            } else if (editor.held) {
                 editor.held->unbreakable = !editor.held->unbreakable;
-            } else if (editor.Find(editor.pointed)) {
+            } else if (chosen) {
                 editor.Remember();
                 auto& object = *editor.Find(editor.pointed);
                 object.unbreakable = !object.unbreakable;
