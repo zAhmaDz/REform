@@ -132,8 +132,8 @@ PortSettings Load(bool allow_upscaler = true) {
         s.temporal_aa = true;
         s.dynamic_resolution = false;
     }
-    s.shadow_resolution = std::clamp(s.shadow_resolution, 256u, 2048u) & ~255u;
-    s.cascade_resolution = std::clamp(s.cascade_resolution, 256u, 4096u) & ~255u;
+    s.shadow_resolution = std::clamp(s.shadow_resolution, 256u, 1024u) & ~255u;
+    s.cascade_resolution = std::clamp(s.cascade_resolution, 256u, 2048u) & ~255u;
     s.shadow_distance = std::min(s.shadow_distance, 1.0f);
     s.shadow_filter = std::min(s.shadow_filter, 1.0f);
     s.shadow_aa = std::min(s.shadow_aa, 2u);

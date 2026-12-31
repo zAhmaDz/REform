@@ -103,6 +103,8 @@ Versions 1.0 and 1.1 can't do this yet: unpack the newest zip over your old fold
 
 ## Build your own maps
 
+![A soccer field in the map creator](docs/images/map-creator.jpg)
+
 Press **F6** in the main menu. Choose an arena and a mode and press **Build it**. With **Only the scenery** you start without the ground of the arena and build everything yourself.
 
 | Key | Does |
@@ -123,7 +125,7 @@ Press **F6** in the main menu. Choose an arena and a mode and press **Build it**
 | Ctrl + Z, Ctrl + Y | undo, redo |
 | F5 | test the map, and back |
 
-The list has whole arenas, single rocks and circus pieces, walls, abilities, decoration, starting places, and for **Form Ball** the goals of both teams and the ball. Under Tab you also choose whether abilities fall from the sky, whether there are disasters, and when broken objects return.
+The list has whole arenas, single rocks and circus pieces, walls, abilities, decoration, starting places, and for **Form Ball** the goals of both teams and the ball. Under Tab you also choose whether abilities fall from the sky, whether there are disasters, and when broken objects return. A map can have 200 objects. Whole arenas are heavy, about eight of the largest fit on one map. For split screen, let the others join in the main menu first, then play the map.
 
 Maps save by themselves, as small files in `user\maps`. Copy one there to use the map of a friend. To play one:
 
