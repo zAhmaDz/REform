@@ -31,20 +31,28 @@ Vec3 Rotate(const Quat& q, const Vec3& v);
 Quat AxisRotation(const Vec3& axis, float angle);
 
 enum class Category : u32 {
-    Whole, Nature, Circus, Walls, Pieces, Abilities, Soccer, Starts, Decoration
+    Whole,
+    Nature,
+    Circus,
+    Walls,
+    Pieces,
+    Abilities,
+    Soccer,
+    Starts,
+    Decoration
 };
-constexpr std::array CategoryNames{"Whole arenas", "Rocks & cacti", "Circus",
-                                   "Walls & floors", "Loose pieces", "Abilities",
-                                   "Soccer", "Start points", "Decoration"};
+constexpr std::array CategoryNames{"Whole arenas",   "Rocks & cacti", "Circus",
+                                   "Walls & floors", "Loose pieces",  "Abilities",
+                                   "Soccer",         "Start points",  "Decoration"};
 
 /// What a map is built from.
 struct CatalogItem {
     enum Kind : u32 {
-        Object,   ///< Created by the host, solid for everybody.
-        Visual,   ///< Only the players' side of the game has it.
-        Goal,     ///< Scores when the ball gets in.
-        Marker,   ///< Nothing to see in a match.
-        Level,    ///< A whole arena, which a map can only have once.
+        Object, ///< Created by the host, solid for everybody.
+        Visual, ///< Only the players' side of the game has it.
+        Goal,   ///< Scores when the ball gets in.
+        Marker, ///< Nothing to see in a match.
+        Level,  ///< A whole arena, which a map can only have once.
     };
     const char* asset; ///< Name in the game, or our own one for goals and markers.
     const char* name;
@@ -75,6 +83,7 @@ struct MapObject {
 struct Arena {
     const char* platform;
     const char* name;
+    u32 size; ///< Memory in MiB that the physics needs for it.
 };
 std::span<const Arena> Arenas();
 
@@ -96,6 +105,10 @@ struct CustomMap {
 
     bool HasGoals() const;
 };
+
+bool IsArena(std::string_view asset);
+/// More arenas would be too much for a match online.
+bool HasRoomFor(const CustomMap& map, std::string_view arena);
 
 std::filesystem::path MapFolder();
 std::vector<std::string> ListMaps();

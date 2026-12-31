@@ -612,11 +612,6 @@ void Editor::Redo() {
     }
 }
 
-static bool IsArena(const std::string& asset) {
-    const CatalogItem* item = FindItem(asset);
-    return item && item->kind == CatalogItem::Level;
-}
-
 void Editor::Take(const std::string& asset) {
     Drop();
     if (IsArena(asset) &&
@@ -1147,6 +1142,8 @@ static void Edit(void* world, float seconds, Editor& editor) {
         if (editor.held) {
             if (editor.map.objects.size() >= MaxObjects) {
                 editor.Say("This map is full");
+            } else if (IsArena(editor.held->asset) && !HasRoomFor(editor.map, editor.held->asset)) {
+                editor.Say("This arena is too much for the map");
             } else {
                 if (editor.held_is_new) {
                     editor.Remember();

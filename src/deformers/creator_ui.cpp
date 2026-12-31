@@ -33,8 +33,8 @@ struct Projection {
           up{camera.Up()}, center_x{window.x / 2}, center_y{window.y / 2} {
         // The picture keeps its shape, with black bars if the window has another one.
         const auto& s = Settings();
-        const float width = std::min(
-            window.x, window.y * static_cast<float>(s.render_width) / s.render_height);
+        const float width =
+            std::min(window.x, window.y * static_cast<float>(s.render_width) / s.render_height);
         scale = width / 2 / std::tan(camera.fov / 2);
     }
 
@@ -67,8 +67,8 @@ private:
     }
 };
 
-void DrawBox(ImDrawList* list, const Projection& project, const MapObject& object,
-             const Vec3& low, const Vec3& high, ImU32 color, float width) {
+void DrawBox(ImDrawList* list, const Projection& project, const MapObject& object, const Vec3& low,
+             const Vec3& high, ImU32 color, float width) {
     const auto corner = [&](u32 i) {
         const Vec3 p{i & 1 ? high[0] : low[0], i & 2 ? high[1] : low[1], i & 4 ? high[2] : low[2]};
         return object.position + Rotate(object.rotation, p);
@@ -252,9 +252,10 @@ void DrawPicture(ImDrawList* list, const Editor& editor, const CatalogItem& item
             list->AddTriangleFilled(p(0), p(1), p(2), Shade(color, t.light));
         }
         for (const auto& row : it->second.rows) {
-            list->AddRectFilled({at.x + row.x * size, at.y + row.y * size},
-                                {at.x + row.end * size, at.y + row.y * size + size / Picture::Rows + 0.5f},
-                                Shade(color, row.light));
+            list->AddRectFilled(
+                {at.x + row.x * size, at.y + row.y * size},
+                {at.x + row.end * size, at.y + row.y * size + size / Picture::Rows + 0.5f},
+                Shade(color, row.light));
         }
         return;
     }
@@ -270,8 +271,8 @@ void DrawPicture(ImDrawList* list, const Editor& editor, const CatalogItem& item
         }
     } else if (item.kind == CatalogItem::Level) {
         // An island, until its shape is known.
-        const std::array rock{p(0.1f, 0.4f), p(0.9f, 0.4f), p(0.68f, 0.66f), p(0.58f, 0.92f),
-                              p(0.42f, 0.92f), p(0.32f, 0.66f)};
+        const std::array rock{p(0.1f, 0.4f),   p(0.9f, 0.4f),   p(0.68f, 0.66f),
+                              p(0.58f, 0.92f), p(0.42f, 0.92f), p(0.32f, 0.66f)};
         list->AddConvexPolyFilled(rock.data(), static_cast<int>(rock.size()), Shade(color, 0.6f));
         list->AddEllipseFilled(p(0.5f, 0.4f), {size * 0.4f, size * 0.15f}, color);
         list->AddEllipseFilled(p(0.5f, 0.36f), {size * 0.2f, size * 0.06f}, Shade(color, 1.2f));
@@ -389,7 +390,8 @@ private:
             FontSize(30);
             ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(Orange), "MAP CREATOR");
             FontSize(21);
-            ImGui::TextUnformatted("Build your own arena, then play it alone, on one screen or online.");
+            ImGui::TextUnformatted(
+                "Build your own arena, then play it alone, on one screen or online.");
             ImGui::Separator();
 
             ImGui::TextUnformatted("New map");
@@ -482,8 +484,8 @@ private:
             const CatalogItem* item = FindItem(object.asset);
             if (object.key == editor.pointed) {
                 DrawOutline(list, project, editor, object, Orange, line * 1.5f);
-            } else if (item && (item->kind == CatalogItem::Goal ||
-                                item->kind == CatalogItem::Marker)) {
+            } else if (item &&
+                       (item->kind == CatalogItem::Goal || item->kind == CatalogItem::Marker)) {
                 DrawOutline(list, project, editor, object, ColorOf(object.asset), line);
             }
             if (item && item->kind == CatalogItem::Marker && project.Sees(object.position)) {
@@ -503,9 +505,9 @@ private:
             const bool can_break = !item || item->kind == CatalogItem::Object;
             Label(list, {window.x / 2, window.y / 2 + 26 * scale},
                   fmt::format("{}{}", item ? item->name : "Part of the arena",
-                              !can_break            ? ""
+                              !can_break           ? ""
                               : shown->unbreakable ? "  (unbreakable)"
-                                                    : "  (can break)"),
+                                                   : "  (can break)"),
                   White, 16 * scale);
         }
         if (editor.held) {
@@ -517,17 +519,17 @@ private:
     void DrawBar(Editor& editor, ImVec2 window, float text) {
         ImDrawList* list = ImGui::GetForegroundDrawList();
         // The game has its points in the middle.
-        const std::string state =
-            fmt::format("{}     {} objects     Grid {}     {}", editor.map.name,
-                        editor.map.objects.size(), editor.snap ? "on" : "off",
-                        editor.dirty ? "..." : "Saved");
+        const std::string state = fmt::format(
+            "{}     {} objects     Grid {}     {}", editor.map.name, editor.map.objects.size(),
+            editor.snap ? "on" : "off", editor.dirty ? "..." : "Saved");
         const float width = ImGui::GetFont()->CalcTextSizeA(text, FLT_MAX, 0, state.c_str()).x;
         Label(list, {24 * scale + width / 2, 14 * scale}, state, White, text);
         const std::string keys =
             editor.held
                 ? "Click  place     Right click  cancel     Wheel  turn     Shift+Wheel / Z+Wheel  "
                   "tilt     Ctrl+Wheel  height     F  in the air     B  unbreakable     G  grid"
-                : "WASD  fly     Space / X  up, down     Click  take     C  copy     R  remove     B  unbreakable     "
+                : "WASD  fly     Space / X  up, down     Click  take     C  copy     R  remove     "
+                  "B  unbreakable     "
                   "Ctrl+Z  undo     Tab  objects     F5  test";
         Label(list, {window.x / 2, window.y - 34 * scale}, keys, White, text);
         if (editor.message_time > 0) {
@@ -544,8 +546,7 @@ private:
             const bool in_hand = editor.held && editor.held->asset == editor.recent[i];
             list->AddRectFilled({x, y}, {x + size, y + size}, Panel, 8 * scale);
             list->AddRect({x, y}, {x + size, y + size},
-                          in_hand ? Orange : IM_COL32(120, 80, 190, 255), 8 * scale, 0,
-                          2 * scale);
+                          in_hand ? Orange : IM_COL32(120, 80, 190, 255), 8 * scale, 0, 2 * scale);
             if (item) {
                 DrawPicture(list, editor, *item, {x, y}, size);
             }

@@ -93,10 +93,10 @@ constexpr std::array Items{
 
     CatalogItem{"tst_phy_breakables_a_misc_wall_lrg", "Big wall", Walls, CatalogItem::Object,
                 CatalogItem::Breakable, true},
-    CatalogItem{"tst_phy_breakables_a_misc_bouncewall_sm", "Bouncy wall", Walls, CatalogItem::Object,
-                CatalogItem::Breakable, true},
-    CatalogItem{"tst_phy_breakables_a_misc_bouncefloor_sm", "Bouncy floor", Walls, CatalogItem::Object,
-                CatalogItem::Breakable, true},
+    CatalogItem{"tst_phy_breakables_a_misc_bouncewall_sm", "Bouncy wall", Walls,
+                CatalogItem::Object, CatalogItem::Breakable, true},
+    CatalogItem{"tst_phy_breakables_a_misc_bouncefloor_sm", "Bouncy floor", Walls,
+                CatalogItem::Object, CatalogItem::Breakable, true},
     CatalogItem{"tst_phy_breakables_a_misc_glassfloor_sm", "Glass floor", Walls},
 
     CatalogItem{"prp_package_delivery_a_rig", "Package", Pieces},
@@ -149,10 +149,14 @@ constexpr std::array Items{
     CatalogItem{"prp_banner_team_a_orange", "Orange banner", Decoration, CatalogItem::Visual},
     CatalogItem{"cir_trim_a_bigtop_flag_rig", "Flag", Decoration, CatalogItem::Visual},
     CatalogItem{"cir_trim_a_bigtop_top_rig", "Tent trim, small", Decoration, CatalogItem::Visual},
-    CatalogItem{"cir_trim_a_bigtop_mid_interior_rig", "Tent trim, inside", Decoration, CatalogItem::Visual},
-    CatalogItem{"cir_trim_a_bigtop_mid_exterior_rig", "Tent trim, outside", Decoration, CatalogItem::Visual},
-    CatalogItem{"cir_trim_a_bigtop_bottom_rig", "Tent trim, large", Decoration, CatalogItem::Visual},
-    CatalogItem{"cir_wire_a_bigtop_interior_rig", "Lights, inside", Decoration, CatalogItem::Visual},
+    CatalogItem{"cir_trim_a_bigtop_mid_interior_rig", "Tent trim, inside", Decoration,
+                CatalogItem::Visual},
+    CatalogItem{"cir_trim_a_bigtop_mid_exterior_rig", "Tent trim, outside", Decoration,
+                CatalogItem::Visual},
+    CatalogItem{"cir_trim_a_bigtop_bottom_rig", "Tent trim, large", Decoration,
+                CatalogItem::Visual},
+    CatalogItem{"cir_wire_a_bigtop_interior_rig", "Lights, inside", Decoration,
+                CatalogItem::Visual},
     CatalogItem{"cir_wire_a_bigtop_exterior", "Lights, outside", Decoration, CatalogItem::Visual},
     CatalogItem{"cir_wire_a_tents_a_rig", "Lights A", Decoration, CatalogItem::Visual},
     CatalogItem{"cir_wire_a_tents_b_rig", "Lights B", Decoration, CatalogItem::Visual},
@@ -177,16 +181,16 @@ bool CanBreak(std::string_view asset) {
 
 std::span<const Arena> Arenas() {
     static constexpr std::array Known{
-        Arena{"azt_platform_butte", "Battle Butte"},
-        Arena{"azt_platform_a", "Arid Arches"},
-        Arena{"azt_platform_two_caves", "Prickly Peak"},
-        Arena{"run_platform_b", "Panic Plateau"},
-        Arena{"run_platform_c", "Chaotic Caverns"},
-        Arena{"cir_platform_carousel", "Crazy Carousel"},
-        Arena{"cir_platform_big_top", "Big Top"},
-        Arena{"cir_platform_tents", "Tipsy Tents"},
-        Arena{"run_platform_formball", "Form Ball Arena"},
-        Arena{"tut_platform_a", "Training ground"},
+        Arena{"azt_platform_butte", "Battle Butte", 3},
+        Arena{"azt_platform_a", "Arid Arches", 19},
+        Arena{"azt_platform_two_caves", "Prickly Peak", 9},
+        Arena{"run_platform_b", "Panic Plateau", 5},
+        Arena{"run_platform_c", "Chaotic Caverns", 15},
+        Arena{"cir_platform_carousel", "Crazy Carousel", 5},
+        Arena{"cir_platform_big_top", "Big Top", 21},
+        Arena{"cir_platform_tents", "Tipsy Tents", 19},
+        Arena{"run_platform_formball", "Form Ball Arena", 34},
+        Arena{"tut_platform_a", "Training ground", 2},
     };
     return Known;
 }
@@ -204,6 +208,31 @@ bool CustomMap::HasGoals() const {
     return std::ranges::any_of(objects, [](const MapObject& object) {
         return object.asset == "goal_blue" || object.asset == "goal_orange";
     });
+}
+
+bool IsArena(std::string_view asset) {
+    const CatalogItem* item = FindItem(asset);
+    return item && item->kind == CatalogItem::Level;
+}
+
+bool HasRoomFor(const CustomMap& map, std::string_view arena) {
+    // The host of an online match needs all of it twice, and crashed with 430 MiB.
+    constexpr u32 MaxArenas = 16;
+    constexpr u32 MaxSize = 270;
+    const auto size_of = [](std::string_view asset) {
+        const auto it = std::ranges::find_if(
+            Arenas(), [&](const Arena& known) { return asset == known.platform; });
+        return it != Arenas().end() ? it->size : 0;
+    };
+    u32 count = 0;
+    u32 size = size_of(map.platform) + size_of(arena);
+    for (const auto& object : map.objects) {
+        if (IsArena(object.asset)) {
+            ++count;
+            size += size_of(object.asset);
+        }
+    }
+    return count < MaxArenas && size <= MaxSize;
 }
 
 std::filesystem::path MapFolder() {
@@ -273,17 +302,18 @@ std::optional<CustomMap> LoadMap(const std::string& name) {
             object.rotation = entry.value("rotation", object.rotation);
             object.unbreakable = entry.value("unbreakable", false);
             const auto& r = object.rotation;
-            const float size =
-                std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2] + r[3] * r[3]);
-            const bool is_name = std::ranges::all_of(object.asset, [](unsigned char c) {
-                return std::isalnum(c) || c == '_';
-            });
+            const float size = std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2] + r[3] * r[3]);
+            const bool is_name = std::ranges::all_of(
+                object.asset, [](unsigned char c) { return std::isalnum(c) || c == '_'; });
             if (!(size > 0.01f && size < 100) || !(Length(object.position) < 20000) ||
                 object.asset.empty() || object.asset.size() >= 64 || !is_name) {
                 continue;
             }
             if (map.objects.size() >= 500) {
                 break;
+            }
+            if (IsArena(object.asset) && !HasRoomFor(map, object.asset)) {
+                continue;
             }
             for (float& value : object.rotation) {
                 value /= size;
