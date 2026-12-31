@@ -7,7 +7,9 @@
 #include <cmath>
 #include <fstream>
 #include <functional>
+#include <mutex>
 #include <set>
+#include <span>
 #include <sstream>
 
 #include <SDL3/SDL.h>
@@ -49,6 +51,9 @@ constexpr u32 CellCount = 0x98;
 constexpr u32 SpawnLevel = 0x4269c0;
 constexpr std::array<u32, 3> CreateEntityCalls{0x426d02, 0x5058d2, 0x505076};
 constexpr u32 CreateEntity = 0x428e80; // for the host and for players online
+constexpr u32 CreateToldEntity = 0x504e60; // on the side of the players
+constexpr std::array<u32, 2> PlaceArenaCalls{0x597443, 0x598d36}; // for a host with guests
+constexpr u32 PlaceArena = 0x597800;
 constexpr u32 TurnArena = 0x5971d7;
 constexpr u32 TurnArenaSize = 13;
 constexpr u32 HostGame = 0xe33410;
@@ -57,6 +62,8 @@ constexpr u32 ClientSide = 0xa8;
 constexpr u32 ClientMatch = 0x9b8;
 constexpr u32 ClientState = 0x10d80;
 constexpr s32 ClientLeaves = 10;
+constexpr s32 ClientHasArena = 5;     // or more
+constexpr s32 ClientStateIsNext = 11; // the one after this field
 constexpr u32 PhysicsSystem = 0xe24e98;
 constexpr u32 SymbolTable = 0xe142d0;
 constexpr u32 RequestArchive = 0x6571c0;
@@ -318,6 +325,13 @@ static void PS4_SYSV_ABI OnTurnArena(void* node) {
     MoveNode(node, arena_transform.position, arena_transform.rotation);
 }
 
+/// The same for the side of a host with guests, which only needs the collision.
+static void PS4_SYSV_ABI OnPlaceArena(Vec3 position, Quat rotation, void* entity, u64 id,
+                                      u64 asset, const char* name) {
+    GameFunction<void PS4_SYSV_ABI(Vec3, Quat, void*, u64, u64, const char*)>(PlaceArena)(
+        arena_transform.position, arena_transform.rotation, entity, id, asset, name);
+}
+
 /// The game expects that arenas are never turned: its boxes for finding the triangles that
 /// something may touch only get moved. So put boxes around the turned ones.
 /// Returns whether the arena had a body already.
@@ -408,10 +422,17 @@ static void PS4_SYSV_ABI OnCreateEntity(Vec3 position, Quat rotation, void* worl
     GameFunction<void PS4_SYSV_ABI(Vec3, Quat, void*, void*, u64, u64, const char*, u64, void*,
                                    u64)>(CreateEntity)(
         position, rotation, world, entity, id, asset, name, name_symbol, parent, at_once);
-    if ((At<u64>(entity, 0x10) & EntityIsArena) != 0) {
+    if ((At<u64>(entity, 0x10) & EntityIsArena) != 0 ||
+        std::ranges::any_of(Arenas(), [&](const Arena& arena) {
+            return GameSymbol(arena.platform) == asset;
+        })) {
         At<Vec3>(entity, EntityPosition) = arena_transform.position;
         At<Quat>(entity, EntityRotation) = arena_transform.rotation;
-        std::erase_if(new_arenas, [&](const NewArena& a) { return a.world != world || a.id == id; });
+        std::erase_if(new_arenas,
+                      [&](const NewArena& a) { return a.world == world && a.id == id; });
+        if (new_arenas.size() > 64) {
+            new_arenas.erase(new_arenas.begin()); // of a world that is gone
+        }
         new_arenas.push_back({world, id, arena_transform.rotation, 0});
     }
     arena_transform = {};
@@ -709,6 +730,11 @@ static void Remove(void* world, const LiveObject& object) {
     }
 }
 
+struct Limits {
+    float height, radius;
+};
+static Limits limits;
+
 /// The game takes players out who are below or far from its own arena.
 static void SetLimits(void* world, const CustomMap& map) {
     static void* known_world = nullptr;
@@ -727,6 +753,7 @@ static void SetLimits(void* world, const CustomMap& map) {
     }
     At<float>(world, KillHeight) = lowest;
     At<float>(world, KillRadius) = farthest;
+    limits = {lowest, farthest};
 }
 
 /// Makes the match look like the map.
@@ -1194,16 +1221,17 @@ static void StartSession(Session session, CustomMap map) {
         object.key = editor.next_key++;
     }
     const bool alone = session == Session::Edit;
+    static constexpr auto NoChoice = R"(, "dummies": [], "classes": [2],
+        "loadout": [{ "derived_from": ["alienforms", "alien_blob_form"] }])";
     wanted_match = fmt::format(R"({{
         "ownername": "", "script": "", "findplatform": -1, "platform": -1, "findgametype": -1,
         "no_lobby": {0}, "no_secondary": {0}, "no_chooser": {0}, "no_rounds": {0},
         "no_tribs": {1}, "no_powers": {1}, "servers": {{ "region": "" }},
         "options": {{ "disasters": {2}, "closedlobby": true }},
-        "develop": {{ "dmode": false, "cloud": false }},
-        "dummies": [], "classes": [2],
-        "loadout": [{{ "derived_from": ["alienforms", "alien_blob_form"] }}]
+        "develop": {{ "dmode": false, "cloud": false }}{3}
     }})",
-                               alone, alone || !map.drops, !alone && map.disasters);
+                               alone, alone || !map.drops, !alone && map.disasters,
+                               alone ? NoChoice : "");
     wanted_platform = GameSymbol(map.platform);
     wanted_type = GameSymbol(map.mode);
     editor.session = session;
@@ -1233,8 +1261,186 @@ void PlayMap(CustomMap map) {
     StartSession(Session::Play, std::move(map));
 }
 
+bool HostMap(const std::string& name) {
+    auto map = LoadMap(name);
+    if (!map) {
+        return false;
+    }
+    PlayMap(std::move(*map));
+    return true;
+}
+
 bool CanOpenMap() {
-    return game_image && At<void*>(game_image, HostGame) == nullptr;
+    return game_image && At<void*>(game_image, HostGame) == nullptr && !IsOnline();
+}
+
+// ------------------------------------------------------------------------------------------------
+// Playing on a map with friends. The game tells them about all objects, but not about arenas that
+// were added or taken away.
+
+/// What the players of an online match have to know about its map.
+struct SharedMap {
+    struct Piece {
+        u64 asset;
+        Vec3 position;
+        Quat rotation;
+        u32 unused;
+    };
+    static_assert(sizeof(Piece) == 40);
+    struct Header {
+        u32 is_own; ///< Not only an arena of the game.
+        u32 has_ground;
+        u32 has_goals;
+        u32 num_pieces;
+        u64 platform;
+        Limits limits;
+    };
+    static_assert(sizeof(Header) == 32);
+    Header header{};
+    std::vector<Piece> pieces;
+};
+constexpr size_t MaxSharedPieces = 24;
+constexpr u64 FirstOwnId = 0x800000007f000000; // far from those of the game
+
+static std::mutex shared_mutex;
+static SharedMap shared_map;
+
+std::vector<u8> PackSharedMap() {
+    std::scoped_lock lock{shared_mutex};
+    std::vector<u8> data(sizeof(SharedMap::Header) +
+                         shared_map.pieces.size() * sizeof(SharedMap::Piece));
+    std::memcpy(data.data(), &shared_map.header, sizeof(SharedMap::Header));
+    if (!shared_map.pieces.empty()) {
+        std::memcpy(data.data() + sizeof(SharedMap::Header), shared_map.pieces.data(),
+                    shared_map.pieces.size() * sizeof(SharedMap::Piece));
+    }
+    return data;
+}
+
+void UnpackSharedMap(std::span<const u8> data) {
+    SharedMap map;
+    if (data.size() < sizeof(map.header)) {
+        return;
+    }
+    std::memcpy(&map.header, data.data(), sizeof(map.header));
+    data = data.subspan(sizeof(map.header));
+    if (map.header.num_pieces > MaxSharedPieces ||
+        data.size() != map.header.num_pieces * sizeof(SharedMap::Piece) ||
+        !std::isfinite(map.header.limits.height) || !std::isfinite(map.header.limits.radius)) {
+        return;
+    }
+    map.pieces.resize(map.header.num_pieces);
+    if (!map.pieces.empty()) {
+        std::memcpy(map.pieces.data(), data.data(), data.size());
+    }
+    for (const auto& piece : map.pieces) {
+        const auto is_fine = [](float value) { return std::abs(value) < 1e5f; };
+        if (!std::ranges::all_of(piece.position, is_fine) ||
+            !std::ranges::all_of(piece.rotation, is_fine)) {
+            return;
+        }
+    }
+    std::scoped_lock lock{shared_mutex};
+    shared_map = std::move(map);
+}
+
+/// Has to be called with the mutex of the editor.
+static void ShareMap(const Editor& editor) {
+    SharedMap map;
+    if (editor.session == Session::Play) {
+        map.header = {
+            .is_own = 1,
+            .has_ground = editor.map.ground,
+            .has_goals = editor.map.mode == "form_ball" || editor.map.HasGoals(),
+            .platform = GameSymbol(editor.map.platform),
+            .limits = limits,
+        };
+        for (const auto& object : editor.map.objects) {
+            if (IsArena(object.asset) && map.pieces.size() < MaxSharedPieces) {
+                map.pieces.push_back({GameSymbol(object.asset), object.position, object.rotation});
+            }
+        }
+        map.header.num_pieces = static_cast<u32>(map.pieces.size());
+    }
+    std::scoped_lock lock{shared_mutex};
+    shared_map = std::move(map);
+}
+
+/// Builds the arenas of a map in the world that the players of this copy see.
+static void UpdateSharedMap(void* world, bool is_host) {
+    static void* last_world = nullptr;
+    static s32 last_state = -1;
+    static bool built = false;
+    const bool is_new = world != last_world;
+    last_world = world;
+    if (world == nullptr) {
+        return;
+    }
+    TurnNewArenas(world);
+    s32 state = At<s32>(world, ClientState);
+    if (state == ClientStateIsNext) {
+        state = At<s32>(world, ClientState + 4);
+    }
+    if (is_new || state < ClientHasArena) {
+        built = false;
+    }
+    if (is_new || state != last_state) {
+        last_state = state;
+        Log() << fmt::format("players' world {} state {}", fmt::ptr(world), state) << std::endl;
+    }
+    SharedMap map;
+    {
+        std::scoped_lock lock{shared_mutex};
+        map = shared_map;
+    }
+    if (map.header.is_own == 0) {
+        return;
+    }
+    // Only what is in the game itself, whatever the host says.
+    std::vector<std::pair<std::string, const SharedMap::Piece*>> pieces;
+    for (const auto& piece : map.pieces) {
+        for (const auto& arena : Arenas()) {
+            if (GameSymbol(arena.platform) == piece.asset) {
+                pieces.emplace_back(arena.platform, &piece);
+            }
+        }
+    }
+    if (is_new && !is_host) {
+        known_archives.clear();
+        requested.clear();
+    }
+    bool has_all = true;
+    for (const char* archive : Archives) {
+        has_all &= HasArchive(archive);
+    }
+    if (map.header.has_goals) {
+        has_all &= HasArchive("run_platform_formball");
+    }
+    for (const auto& [name, piece] : pieces) {
+        has_all &= HasArchive(name);
+    }
+    if (!FinishArchives() || !has_all || built || state < ClientHasArena) {
+        return;
+    }
+    void* own_ground = FindEntity(world, 0);
+    if (own_ground == nullptr || At<u64>(own_ground, EntityAsset) != map.header.platform) {
+        return;
+    }
+    built = true;
+    if (!map.header.has_ground) {
+        using Remove = void PS4_SYSV_ABI(void*, u64);
+        reinterpret_cast<Remove*>(At<void**>(world, 0)[0x20 / 8])(world, 0);
+    }
+    u64 id = FirstOwnId;
+    for (const auto& [name, piece] : pieces) {
+        // As if the host had told about it.
+        GameFunction<void PS4_SYSV_ABI(Vec3, Quat, void*, u64, u64, const char*, const char*, u64)>(
+            CreateToldEntity)(piece->position, piece->rotation, world, id++, piece->asset,
+                              name.c_str(), "level|platform", 1);
+    }
+    At<float>(world, KillHeight) = map.header.limits.height;
+    At<float>(world, KillRadius) = map.header.limits.radius;
+    Log() << fmt::format("built {} arenas for the players", pieces.size()) << std::endl;
 }
 
 static void RunTestCommands(void* world);
@@ -1269,9 +1475,19 @@ void UpdateCreatorClient(void* client) {
     if (!match.empty()) {
         OpenMatch(game_image, client, match, wanted_platform, wanted_type);
     }
-    void* side = leave ? At<void*>(At<void*>(game_image, GameClient), ClientSide) : nullptr;
-    if (void* game = side ? At<void*>(side, ClientMatch) : nullptr) {
+    void* owner = At<void*>(game_image, GameClient);
+    void* side = owner ? At<void*>(owner, ClientSide) : nullptr;
+    void* game = side ? At<void*>(side, ClientMatch) : nullptr;
+    if (game && leave) {
         At<s32>(game, ClientState) = ClientLeaves; // as "Leave" in the menu of the match does
+    }
+    if (IsOnline()) {
+        auto& editor = GetEditor();
+        std::scoped_lock lock{editor.mutex};
+        if (Settings().online_host) {
+            ShareMap(editor);
+        }
+        UpdateSharedMap(game, Settings().online_host);
     }
     if (!At<void*>(game_image, HostGame)) {
         RunTestCommands(nullptr);
@@ -1858,6 +2074,10 @@ void ConnectCreator(u8* image) {
     for (u32 i = 0; i < CreateEntityCalls.size(); ++i) {
         Intercept(image, CreateEntityCalls[i], CreateEntity, 27 + i,
                   reinterpret_cast<void*>(&OnCreateEntity));
+    }
+    for (u32 i = 0; i < PlaceArenaCalls.size(); ++i) {
+        Intercept(image, PlaceArenaCalls[i], PlaceArena, 31 + i,
+                  reinterpret_cast<void*>(&OnPlaceArena));
     }
     Intercept(image, VisibleFromCellCall, VisibleFromCell, 26,
               reinterpret_cast<void*>(&OnVisibleFromCell));

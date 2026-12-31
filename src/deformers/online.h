@@ -16,14 +16,18 @@ void ConnectOnline(u8* image);
 /// players vote.
 bool OpenMatch(u8* image, void* client, const std::string& options, u64 platform, u64 gametype);
 
+/// Whether this copy hosts friends or joins one.
+bool IsOnline();
+
 /// Port in network byte order to use for a socket that the game opens without choosing one, or 0.
 u16 TakeOnlinePort();
 
 /// Tells which socket got that port.
 void SetOnlineSocket(s32 socket);
 
-/// Whether something that arrived is too short for the game's own header. The game doesn't check,
-/// and crashes on it.
-bool IsStrayPacket(s32 socket, const void* data, s64 size);
+/// Whether something that arrived isn't for the game: it is too short for the game's own header,
+/// which the game doesn't check, and crashes on it. Or it is from the port itself.
+/// The address is the one that the game gets, or null.
+bool IsStrayPacket(s32 socket, const void* data, s64 size, const void* address);
 
 } // namespace Deformers

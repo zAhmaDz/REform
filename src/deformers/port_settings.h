@@ -82,6 +82,7 @@ struct PortSettings {
     bool online_upnp = false;
     /// Players of this copy to wait for in the menu, before opening or entering a lobby.
     u32 online_players = 1;
+    std::string online_map; ///< A map of the player to host, or empty for the usual lobby.
     /// Address of the host to play with, like 192.168.1.2:47017.
     std::string online_join;
 

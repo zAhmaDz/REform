@@ -2032,7 +2032,7 @@ s32 PS4_SYSV_ABI sceNetRecvfrom(OrbisNetId s, void* buf, u64 len, s32 flags, Orb
                                 u32* paddrlen) {
     const u32 addr_space = paddrlen != nullptr ? *paddrlen : 0;
     s32 r = sceNetRecvfromImpl(s, buf, len, flags, addr, paddrlen);
-    while (r >= 0 && Deformers::IsStrayPacket(s, buf, r)) {
+    while (r >= 0 && Deformers::IsStrayPacket(s, buf, r, addr)) {
         if (paddrlen != nullptr) {
             *paddrlen = addr_space;
         }

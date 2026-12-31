@@ -9,6 +9,7 @@
 #include <cstring>
 #include <fstream>
 #include <random>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -257,9 +258,79 @@ void SetOnlineSocket(s32 socket) {
 
 static std::atomic<bool> has_opened{};
 
-bool IsStrayPacket(s32 socket, const void* data, s64 size) {
+bool IsOnline() {
+    return Settings().online_port != 0 &&
+           (Settings().online_host || !Settings().online_join.empty());
+}
+
+static void SendTo(const Address& address, std::span<const u8> data) {
+    sockaddr_in to{};
+    to.sin_family = AF_INET;
+    to.sin_port = address.port;
+    to.sin_addr.s_addr = address.ip;
+    Core::Net::SocketSendTo(lobby_socket, data.data(), data.size(), 0, true,
+                            reinterpret_cast<const sockaddr*>(&to), sizeof(to));
+}
+
+// Guests ask what the map looks like. Version 1.2 drops both, because their second bit is set and
+// the question is short.
+constexpr std::array<u8, 8> MapQuestion{'R', 'E', 'F', 'M', 1, 0, 0, 0};
+constexpr std::array<u8, 8> MapAnswer{'R', 'E', 'F', 'N', 1, 0, 0, 0};
+
+/// Whether a packet is about the map, which is then dealt with.
+static bool TakeMapPacket(std::span<const u8> data, const void* from) {
+    if (data.size() < MapQuestion.size() || from == nullptr) {
+        return false;
+    }
+    Address address;
+    std::memcpy(&address.port, static_cast<const u8*>(from) + 2, sizeof(address.port));
+    std::memcpy(&address.ip, static_cast<const u8*>(from) + 4, sizeof(address.ip));
+    const auto kind = data.first(MapQuestion.size());
+    if (std::ranges::equal(kind, MapQuestion) && data.size() == kind.size()) {
+        // Not more answers than the friends in a full lobby need, whoever asks.
+        static double second = 0.0;
+        static u32 answers = 0;
+        if (Seconds() - second > 1.0) {
+            second = Seconds();
+            answers = 0;
+        }
+        if (Settings().online_host && has_opened && ++answers <= 24) {
+            std::vector<u8> answer(MapAnswer.begin(), MapAnswer.end());
+            const auto map = PackSharedMap();
+            answer.insert(answer.end(), map.begin(), map.end());
+            SendTo(address, answer);
+        }
+        return true;
+    }
+    if (std::ranges::equal(kind, MapAnswer)) {
+        const Host host = ParseHost(Settings().online_join);
+        if (!Settings().online_host && address.port == host.address.port &&
+            (address.ip == host.address.ip || address.ip == host.home_ip)) {
+            UnpackSharedMap(data.subspan(kind.size()));
+        }
+        return true;
+    }
+    return false;
+}
+
+static void AskForMap(const Host& host) {
+    static double next = 0.0;
+    if (Seconds() < next || lobby_socket < 0) {
+        return;
+    }
+    next = Seconds() + 1.0;
+    SendTo(host.address, MapQuestion);
+    if (host.home_ip != host.address.ip) {
+        SendTo({host.home_ip, host.address.port}, MapQuestion);
+    }
+}
+
+bool IsStrayPacket(s32 socket, const void* data, s64 size, const void* address) {
     if (socket != lobby_socket) {
         return false;
+    }
+    if (TakeMapPacket({static_cast<const u8*>(data), static_cast<size_t>(size)}, address)) {
+        return true;
     }
     // Friends who knock while the host still is in the menu would be let into nothing, and lose
     // that connection when the lobby opens.
@@ -290,13 +361,8 @@ static void GreetGuests() {
         if (address.port == 0) {
             continue;
         }
-        sockaddr_in to{};
-        to.sin_family = AF_INET;
-        to.sin_port = address.port;
-        to.sin_addr.s_addr = address.ip;
-        const char nothing = 0;
-        Core::Net::SocketSendTo(lobby_socket, &nothing, 1, 0, true,
-                                reinterpret_cast<const sockaddr*>(&to), sizeof(to));
+        constexpr std::array<u8, 1> Nothing{};
+        SendTo(address, Nothing);
     }
 }
 
@@ -350,6 +416,7 @@ static void PS4_SYSV_ABI OnUpdateClient(void* client) {
 
     static const Host host = ParseHost(Settings().online_join);
     if (host.address.port != 0) {
+        AskForMap(host);
         // The host may not be ready yet. Whoever has been there and left wants to stay away.
         if (state == ClientState::Menu && !has_entered && Seconds() - state_time > 3.0) {
             state_time = Seconds();
@@ -363,7 +430,9 @@ static void PS4_SYSV_ABI OnUpdateClient(void* client) {
     } else if (Settings().online_host) {
         if (state == ClientState::Menu && !has_opened && Seconds() - state_time > 2.0) {
             has_opened = true;
-            OpenOwnLobby(client);
+            if (Settings().online_map.empty() || !HostMap(Settings().online_map)) {
+                OpenOwnLobby(client);
+            }
             Note("The lobby is open"); // the launcher looks for this
         }
         GreetGuests();

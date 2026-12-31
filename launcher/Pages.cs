@@ -254,6 +254,13 @@ partial class Launcher {
         hero.Margin = new Thickness(0, 0, 0, 14); return hero;
     }
 
+    static string MapFolder { get { return Path.Combine(UserFolder, "maps"); } }
+
+    static string[] Maps() {
+        try { return Directory.GetFiles(MapFolder, "*.json").Where(f => f.EndsWith(".json", StringComparison.OrdinalIgnoreCase)).Select(Path.GetFileNameWithoutExtension).OrderBy(n => n).ToArray(); }
+        catch (IOException) { return new string[0]; } catch (UnauthorizedAccessException) { return new string[0]; }
+    }
+
     void ShowPlay() {
         Header("", ""); if (release != null) page.Children.Add(UpdateCard()); page.Children.Add(Hero());
 
@@ -267,6 +274,9 @@ partial class Launcher {
         add("\uE716", "With friends", "Host a lobby or join a friend, wherever they live.", () => Go("friends"));
         add("\uE790", "Dress up", "Every shape, hat, face and taunt is yours.", () => Go("blobs"));
         page.Children.Add(row);
+
+        page.Children.Add(Card(Sides(Stack(Text("Build your own maps", 15, true), Text("Press F6 in the main menu of the game. Arenas, obstacles, abilities, goals: put them wherever you want.", 14, false, true)),
+            MakeButton("My maps", "Small", () => OpenFolder(MapFolder)))));
 
         var about2 = Text("", 14, false, true);
         refresh.Add(() => {
@@ -343,7 +353,15 @@ partial class Launcher {
         var host = MakeButton("Host a match", "Main", () => { if (online.Hosting) online.StopHosting(); else Launch("host", null); }); host.FontSize = 16;
         var info = Stack(hostTitle, hostText); var left = new Grid(); left.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); left.ColumnDefinitions.Add(new ColumnDefinition());
         hostBlob.Margin = new Thickness(0, 0, 18, 0); info.VerticalAlignment = VerticalAlignment.Center; left.Children.Add(hostBlob); Grid.SetColumn(info, 1); left.Children.Add(info);
-        page.Children.Add(Card(Sides(left, host)));
+        var hostCard = Stack(Sides(left, host)); var maps = Maps();
+        if (maps.Length > 0) {
+            const string Usual = "Choose in the lobby";
+            var map = new ComboBox { ItemsSource = new[] { Usual }.Concat(maps).ToArray(), IsEnabled = game == null }; AutomationProperties.SetName(map, "Map");
+            int at = Array.IndexOf(maps, Convert.ToString(settings["online_map"])); map.SelectedIndex = at + 1;
+            map.SelectionChanged += (s, e) => { settings["online_map"] = map.SelectedIndex > 0 ? maps[map.SelectedIndex - 1] : ""; TrySave(); };
+            var line = Sides(Stack(Text("Map", 15, true), Text("Your own maps from the map creator work online too.", 12.5, false, true)), map, 260); line.Margin = new Thickness(0, 14, 0, 0); hostCard.Children.Add(line);
+        }
+        page.Children.Add(Card(hostCard));
 
         page.Children.Add(new TextBlock { Text = "Your friends", FontSize = 17, FontWeight = FontWeights.Bold, Margin = new Thickness(4, 4, 0, 8) });
         var list = new StackPanel(); page.Children.Add(list);
@@ -625,7 +643,7 @@ partial class Launcher {
         Find<Image>("Logo").Source = Picture(Resource("logo.png")); window.Icon = Picture(Resource("deformers.png"));
         Outfits.LoadItems(Resource("items.txt")); ShowArt();
 
-        var defaults = new Choice("", "window_mode", "borderless", "vsync", false, "show_fps", false, "volume", 100, "player_name", "Player", "detailed_log", false, "button_icons", "xbox", "keyboard_player", false, "upscaler", "off", "upscaler_mode", "quality", "frame_generation", "off", "unlock_everything", true, "check_updates", true, "open_router", true, "sofa_players", 1);
+        var defaults = new Choice("", "window_mode", "borderless", "vsync", false, "show_fps", false, "volume", 100, "player_name", "Player", "detailed_log", false, "button_icons", "xbox", "keyboard_player", false, "upscaler", "off", "upscaler_mode", "quality", "frame_generation", "off", "unlock_everything", true, "check_updates", true, "open_router", true, "sofa_players", 1, "online_map", "");
         Load();
         foreach (var p in defaults.Values.Concat(Presets[1].Values).Concat(Native().Values).Concat(new[] { new KeyValuePair<string, object>("fps_limit", 0) }))
             if (!settings.ContainsKey(p.Key)) settings[p.Key] = p.Value;

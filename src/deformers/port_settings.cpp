@@ -87,6 +87,7 @@ PortSettings Load(bool allow_upscaler = true) {
     read("show_creator", s.show_creator);
     read("online_upnp", s.online_upnp);
     read("online_players", s.online_players);
+    read("online_map", s.online_map);
     s.online_players = std::clamp(s.online_players, 1u, 4u);
     read("online_join", s.online_join);
     read("upscaler_mode", s.upscaler_mode);
