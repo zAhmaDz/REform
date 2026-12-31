@@ -1955,6 +1955,10 @@ static void RunCommand(void* world, const std::string& line) {
         object.key = editor.next_key++;
         editor.Remember();
         editor.map.objects.push_back(object);
+    } else if (command == "clear") {
+        std::scoped_lock lock{editor.mutex};
+        editor.Remember();
+        editor.map.objects.clear();
     } else if (command == "leave") {
         std::scoped_lock lock{editor.mutex};
         editor.leave = true;

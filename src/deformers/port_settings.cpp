@@ -23,6 +23,12 @@
 #include "deformers/game_code.h"
 #include "deformers/port_settings.h"
 
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#endif
+
 namespace Deformers {
 
 namespace {
@@ -166,6 +172,10 @@ constexpr u32 SceneRectSize = 0x67d9c2;
 constexpr u32 SceneRectSizeEnd = 0x67d9db;
 constexpr u32 ShowViewScaleBranch = 0x7c21de;
 constexpr u32 TaskWaitAgain = 0x65a764;
+constexpr u32 PhysicsMemoryAllocation = 0x205336; // mov esi, size; mov rax, [rdi]; call [rax + 16]
+constexpr u32 PhysicsMemorySize = 0x205382;       // mov ecx, size
+constexpr u32 BasePhysicsMemoryMiB = 500;
+constexpr u32 PhysicsMemoryMiB = 1536;
 constexpr u32 TwoPlayerWidth = 0x838c20;  // part of the screen's width, only used for two players
 constexpr u32 TwoPlayerOffset = 0x67d8c1; // moves the view of the second player to the right
 constexpr u32 SetUpViews = 0x4e33e0;
@@ -262,6 +272,21 @@ private:
 void Append32(std::vector<u8>& code, u32 value) {
     const auto bytes = std::bit_cast<std::array<u8, 4>>(value);
     code.insert(code.end(), bytes.begin(), bytes.end());
+}
+
+/// The operating system only provides the parts of it that the game uses.
+void* AllocatePhysicsMemory() {
+    constexpr u64 Alignment = 2 * MiB;
+#ifdef _WIN32
+    void* memory = VirtualAlloc(nullptr, u64{PhysicsMemoryMiB} * MiB + Alignment,
+                                MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#else
+    void* memory = mmap(nullptr, u64{PhysicsMemoryMiB} * MiB + Alignment, PROT_READ | PROT_WRITE,
+                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    memory = memory == MAP_FAILED ? nullptr : memory;
+#endif
+    const u64 address = reinterpret_cast<u64>(memory);
+    return reinterpret_cast<void*>((address + Alignment - 1) & ~(Alignment - 1));
 }
 
 } // namespace
@@ -473,8 +498,25 @@ void ApplyToGame(u8* image, u64 image_size) {
     for (const u32 offset : GpuMemoryLoads) {
         patch.Write32(offset + 1, (BaseGpuMemoryMiB + ExtraMemoryMiB()) * MiB);
     }
+    u32 budget_outside = ExtraMemoryMiB();
+    // Who hosts a match has two worlds, the one of the server and the one of the players. With an
+    // arena of the map creator in both, the memory for the physics was full. It can't grow where it
+    // is, because the game can't manage more than 4 GiB there, so it gets a place of its own.
+    ASSERT(patch.Matches(PhysicsMemoryAllocation, {0xbe, 0x00, 0x00, 0x40, 0x1f}) &&
+           patch.Matches(PhysicsMemorySize, {0xb9, 0x00, 0x00, 0x40, 0x1f}));
+    if (void* memory = AllocatePhysicsMemory()) {
+        // movabs rax, memory; nop
+        std::vector<u8> allocation{0x48, 0xb8};
+        const auto address = std::bit_cast<std::array<u8, 8>>(memory);
+        allocation.insert(allocation.end(), address.begin(), address.end());
+        allocation.push_back(0x90);
+        patch.Write(PhysicsMemoryAllocation, allocation);
+        patch.Write32(PhysicsMemorySize + 1, PhysicsMemoryMiB * MiB);
+        // What it had is not for streaming either.
+        budget_outside += BasePhysicsMemoryMiB;
+    }
     // Keep the extra memory out of the budget for streaming: mov rax, -extra; nop the cmovne
-    patch.Write32(StreamingBudgetLoad + 3, 0u - ExtraMemoryMiB() * MiB);
+    patch.Write32(StreamingBudgetLoad + 3, 0u - budget_outside * MiB);
     constexpr std::array<u8, 4> nops{0x90, 0x90, 0x90, 0x90};
     patch.Write(StreamingBudgetLoad + 0x22, nops);
 

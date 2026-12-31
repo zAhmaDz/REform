@@ -66,6 +66,25 @@ static void DumpCallStack(CONTEXT context) {
     }
 }
 
+/// Lists the functions of the game that led to a crash. All of them keep the frame of their caller.
+static void DumpGuestFrames(u64 frame) {
+    for (u32 depth = 0; depth < 40; ++depth) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (frame % 8 != 0 ||
+            !VirtualQuery(reinterpret_cast<void*>(frame), &mbi, sizeof(mbi)) ||
+            mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) ||
+            frame + 16 > reinterpret_cast<u64>(mbi.BaseAddress) + mbi.RegionSize) {
+            return;
+        }
+        const auto* values = reinterpret_cast<const u64*>(frame);
+        LOG_CRITICAL(Debug, "frame {}: {:#x}", depth, values[1]);
+        if (values[0] <= frame) {
+            return;
+        }
+        frame = values[0];
+    }
+}
+
 static LONG WINAPI SignalHandler(EXCEPTION_POINTERS* pExp) noexcept {
     using namespace Libraries::Kernel;
     const auto* signals = Signals::Instance();
@@ -218,6 +237,7 @@ static LONG WINAPI SignalHandler(EXCEPTION_POINTERS* pExp) noexcept {
                     }
                 };
                 DumpCallStack(*ctx);
+                DumpGuestFrames(ctx->Rbp);
                 dump("r15", ctx->R15, 0x300);
                 dump("r13", ctx->R13, 0x340);
                 dump("rbp", ctx->Rbp - 0x120, 0x1c0);
