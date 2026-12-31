@@ -309,7 +309,7 @@ std::optional<CustomMap> LoadMap(const std::string& name) {
                 object.asset.empty() || object.asset.size() >= 64 || !is_name) {
                 continue;
             }
-            if (map.objects.size() >= 500) {
+            if (map.objects.size() >= MaxObjects) {
                 break;
             }
             if (IsArena(object.asset) && !HasRoomFor(map, object.asset)) {

@@ -135,7 +135,7 @@ constexpr u32 TriggerSize = 0x208;
 
 constexpr std::array Archives{"ful_ruins", "ful_aztec", "ful_circus", "ful_tests",
                               "ful_level_essentials"};
-constexpr size_t MaxObjects = 400;
+
 constexpr size_t MaxUndo = 200;
 
 static u8* game_image;

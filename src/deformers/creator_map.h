@@ -93,6 +93,9 @@ struct Mode {
 };
 std::span<const Mode> Modes();
 
+/// With 300 of them the game never got back to the lobby after a match.
+constexpr size_t MaxObjects = 200;
+
 struct CustomMap {
     std::string name;
     std::string platform = "azt_platform_butte";
