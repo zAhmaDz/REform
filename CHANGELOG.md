@@ -19,6 +19,7 @@ All versions are on the [releases page](https://github.com/zAhmaDz/REform/releas
 
 - The game could stay black when it starts. Its threads could all go to sleep in the moment the first file arrives, and none of them looked at it again.
 - The memory for the physics is three times as large. A host needs it twice, for the server and for the players, and it could run out.
+- A guest tries again after every kind of failed connection, not only after a refusal.
 
 ## 1.2.1 (2026-12-31)
 

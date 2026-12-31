@@ -238,6 +238,7 @@ static LONG WINAPI SignalHandler(EXCEPTION_POINTERS* pExp) noexcept {
                 };
                 DumpCallStack(*ctx);
                 DumpGuestFrames(ctx->Rbp);
+                dump("rbx", ctx->Rbx, 0x400);
                 dump("r15", ctx->R15, 0x300);
                 dump("r13", ctx->R13, 0x340);
                 dump("rbp", ctx->Rbp - 0x120, 0x1c0);

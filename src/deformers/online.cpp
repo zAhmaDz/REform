@@ -4,8 +4,8 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <cmath>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <random>
@@ -32,11 +32,11 @@ namespace Deformers {
 // Addresses in version 1.05 of the game.
 constexpr u32 UpdateClientCall = 0x3634da;
 constexpr u32 UpdateClient = 0x4a20e0;
-constexpr u32 AskMatchmakerCall = 0x620f5c; // for the identities of players that enter a lobby
+constexpr u32 AskMatchmakerCall = 0x620f5c;   // for the identities of players that enter a lobby
 constexpr u32 AllowIncomingOption = 0x49b9fd; // cmp eax, True; sete cl
-constexpr u32 HostSharesWorld = 0x48c44a;  // mov edx, [rsp + 0x20]
-constexpr u32 ClientSharesWorld = 0x3efd7a; // and r14b, 8
-constexpr u32 WatchIdlePlayer = 0x43eed0; // throws out who does nothing for a minute
+constexpr u32 HostSharesWorld = 0x48c44a;     // mov edx, [rsp + 0x20]
+constexpr u32 ClientSharesWorld = 0x3efd7a;   // and r14b, 8
+constexpr u32 WatchIdlePlayer = 0x43eed0;     // throws out who does nothing for a minute
 constexpr u32 HostGame = 0xe33410;
 constexpr u32 EnterLobby = 0x48f8a0;
 constexpr u32 SendJoinRequest = 0x61f3e0;
@@ -86,11 +86,10 @@ struct Client {
     }
 };
 
-enum class Connection : s32 { Connecting, Connected, Entered, Match, Refused = 10 };
+enum class Connection : s32 { Connecting, Connected, Entered, Match }; // or a reason why not
 
 static std::ofstream& Log() {
-    static std::ofstream file{Common::FS::GetUserPath(Common::FS::PathType::LogDir) /
-                              "online.txt"};
+    static std::ofstream file{Common::FS::GetUserPath(Common::FS::PathType::LogDir) / "online.txt"};
     return file;
 }
 
@@ -101,8 +100,8 @@ static double Seconds() {
 
 template <typename... Args>
 static void Note(fmt::format_string<Args...> format, Args&&... args) {
-    Log() << fmt::format("{:9.3f} ", Seconds())
-          << fmt::format(format, std::forward<Args>(args)...) << std::endl;
+    Log() << fmt::format("{:9.3f} ", Seconds()) << fmt::format(format, std::forward<Args>(args)...)
+          << std::endl;
 }
 
 static Id RandomId() {
@@ -179,8 +178,7 @@ bool OpenMatch(u8* image, void* client, const std::string& options, u64 platform
         return false;
     }
     // Numbers this large would be rounded in the text.
-    auto* set_number =
-        GameFunction<void PS4_SYSV_ABI(void*, const char*, u64)>(SetJsonNumber);
+    auto* set_number = GameFunction<void PS4_SYSV_ABI(void*, const char*, u64)>(SetJsonNumber);
     set_number(settings, "gametype", gametype);
     if (platform != 0) {
         set_number(settings, "platform", platform);
@@ -422,7 +420,7 @@ static void PS4_SYSV_ABI OnUpdateClient(void* client) {
     if (host.address.port != 0) {
         AskForMap(host);
         // The host may be in a match, or just had no place. Leave the message and try again.
-        const bool is_refused = connection == static_cast<s32>(Connection::Refused);
+        const bool is_refused = connection > static_cast<s32>(Connection::Match);
         const double waited = Seconds() - (is_refused ? connection_time : state_time);
         PressBack(!has_entered && has_tried && (is_refused || state == ClientState::FindLobby) &&
                   waited > 3.0 && std::fmod(waited, 1.0) < 0.2);
