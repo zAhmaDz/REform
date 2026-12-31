@@ -15,6 +15,10 @@ All versions are on the [releases page](https://github.com/zAhmaDz/REform/releas
 - Joining a friend who is already playing: the game tries again by itself until there is a place, instead of stopping at "lobby is full".
 - Friends who do nothing for a minute are no longer thrown out of a match.
 
+**Fixed**
+
+- The game could stay black when it starts. Its threads could all go to sleep in the moment the first file arrives, and none of them looked at it again.
+
 ## 1.2.1 (2026-12-31)
 
 **Fixed**

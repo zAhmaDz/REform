@@ -226,7 +226,9 @@ public:
 
     void IncGnmFrameNum() {
         ++gnm_frame_count;
-        --gnm_frame_dump_request_count;
+        if (gnm_frame_dump_request_count >= 0) { // it must not overflow
+            --gnm_frame_dump_request_count;
+        }
     }
 
     u32 GetFrameNum() const {

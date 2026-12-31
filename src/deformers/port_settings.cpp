@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2026 Deformers PC port
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <cmath>
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <numeric>
@@ -136,22 +136,22 @@ PortSettings Load(bool allow_upscaler = true) {
 }
 
 // Offsets into the game's executable, version 1.05.
-constexpr u32 ResolutionLoad = 0x201393;      // copies the output size to a global
+constexpr u32 ResolutionLoad = 0x201393; // copies the output size to a global
 constexpr u32 OutputResolution = 0xe4d4a0;
-constexpr u32 InitialMsaaLoad = 0x201364;     // the screen is created again if it changes
-constexpr u32 WindowSizeLoad = 0x203a8c;      // size of the window the game compares with
-constexpr u32 InterfaceScale = 0x63c00a;      // the interface only shrinks with the resolution
+constexpr u32 InitialMsaaLoad = 0x201364; // the screen is created again if it changes
+constexpr u32 WindowSizeLoad = 0x203a8c;  // size of the window the game compares with
+constexpr u32 InterfaceScale = 0x63c00a;  // the interface only shrinks with the resolution
 constexpr u32 InterfaceScaleEnd = 0x63c040;
-constexpr u32 DisplayOptionsLoad = 0x486393;  // reads the display options of the user profile
+constexpr u32 DisplayOptionsLoad = 0x486393; // reads the display options of the user profile
 constexpr u32 DisplayOptionsEnd = 0x48648f;
-constexpr u32 ClearTexture = 0x6ba810;        // clears the memory of a new texture with memset
+constexpr u32 ClearTexture = 0x6ba810; // clears the memory of a new texture with memset
 constexpr u32 QualityPresetPro = 0x869e74;
 constexpr u32 QualityPresetBase = 0x869ea8;
 constexpr u32 RenderPoolSizes = 0x82c660;     // sizes of four pools of render targets
-constexpr u32 ScriptRandom = 0x3dc0e5;       // gets a random number for a script
+constexpr u32 ScriptRandom = 0x3dc0e5;        // gets a random number for a script
 constexpr u32 LastRenderPoolSize = 0x6870a1;  // immediate with the size of the fifth
 constexpr u32 StreamingBudgetLoad = 0x35cf06; // subtracts the memory only used on the Pro
-constexpr u32 DisplayOptions = 0xe33420; // min_fps, dynres, dynsim, max_fps
+constexpr u32 DisplayOptions = 0xe33420;      // min_fps, dynres, dynsim, max_fps
 constexpr u32 VsyncOption = 0xe33454;
 constexpr u32 QualityOptions = 0xe3345c;
 constexpr u32 SceneScale = 0xe14ed0; // of the adaptive resolution, with its limits
@@ -160,17 +160,18 @@ constexpr u32 SceneScaleMax = 0xe14f54;
 constexpr u32 StoreSceneScaleMin = 0x4e35af;
 constexpr u32 StoreSceneScale = 0x4e364c;
 constexpr u32 StoreSceneScaleMax = 0x4e36cc;
-constexpr u32 SceneRect = 0x67d9bb;  // calculates the part of an image to draw to
+constexpr u32 SceneRect = 0x67d9bb; // calculates the part of an image to draw to
 constexpr u32 SceneRectEnd = 0x67d9ef;
 constexpr u32 SceneRectSize = 0x67d9c2;
 constexpr u32 SceneRectSizeEnd = 0x67d9db;
 constexpr u32 ShowViewScaleBranch = 0x7c21de;
+constexpr u32 TaskWaitAgain = 0x65a764;
 constexpr u32 TwoPlayerWidth = 0x838c20;  // part of the screen's width, only used for two players
 constexpr u32 TwoPlayerOffset = 0x67d8c1; // moves the view of the second player to the right
 constexpr u32 SetUpViews = 0x4e33e0;
 constexpr std::array<u32, 2> SetUpThreeViews{0x3efce1, 0x49b191}; // calls of it for three players
-constexpr u32 ViewSizes = 0xe4d460;       // of every view, as a part of the usual size
-constexpr u32 ViewRects = 0xe4d420;       // position and size on the screen, in the same unit
+constexpr u32 ViewSizes = 0xe4d460; // of every view, as a part of the usual size
+constexpr u32 ViewRects = 0xe4d420; // position and size on the screen, in the same unit
 // Instructions with the largest allowed shadow resolutions, for the base and Pro consoles.
 constexpr std::array<u32, 6> MaxShadowLoads{0x2011fa, 0x2011ff, 0x2012aa,
                                             0x2012af, 0x37437d, 0x374382};
@@ -195,10 +196,8 @@ std::array<u32, 5> PoolSizesMiB() {
     // Measured use of the pools, for the targets that grow with the resolution and the shadow maps.
     // Some pools are used for one after the other. Split screen needs less.
     const std::array<double, 5> used{
-        6 + 67 * resolution + 144 * shadow_area,
-        34 * resolution,
-        std::max(25 * resolution, 23 * shadow_area),
-        42 * resolution,
+        6 + 67 * resolution + 144 * shadow_area,     34 * resolution,
+        std::max(25 * resolution, 23 * shadow_area), 42 * resolution,
         std::max(35 * resolution, 37 * shadow_area),
     };
     std::array<u32, 5> sizes{};
@@ -235,8 +234,8 @@ float PS4_SYSV_ABI RenderScale(const u64* frame) {
     if (caller() == FullScreenPassCall) {
         frame = reinterpret_cast<const u64*>(frame[0]);
     }
-    const bool is_full = caller() == ShowViewCall ||
-                         (caller() >= CameraEffects && caller() < CameraEffectsEnd);
+    const bool is_full =
+        caller() == ShowViewCall || (caller() >= CameraEffects && caller() < CameraEffectsEnd);
     return is_full ? 1.0f : scene_scale;
 }
 
@@ -401,8 +400,8 @@ void ApplyToGame(u8* image, u64 image_size) {
     // The interface is made for 1920x1080. Let it grow to keep its size on the screen.
     // mov r8d, scale; vmovd xmm0, r8d; jmp InterfaceScaleEnd
     std::vector<u8> interface{0x41, 0xb8};
-    Append32(interface, std::bit_cast<u32>(std::min(s.render_width / 1920.0f,
-                                                    s.render_height / 1080.0f)));
+    Append32(interface,
+             std::bit_cast<u32>(std::min(s.render_width / 1920.0f, s.render_height / 1080.0f)));
     interface.insert(interface.end(), {0xc4, 0xc1, 0x79, 0x6e, 0xc0, 0xeb});
     interface.push_back(static_cast<u8>(InterfaceScaleEnd - InterfaceScale - 13));
     patch.Write(InterfaceScale, interface);
@@ -495,7 +494,7 @@ void ApplyToGame(u8* image, u64 image_size) {
     if (patch.Matches(ReplaySize, {0x48, 0x8b, 0x80, 0xa8}) &&
         patch.Matches(ReplayRecord, {0x48, 0x8b, 0x81, 0xa8})) {
         patch.Write(ReplaySize, std::array<u8, 29>{
-                                    0x48, 0x8b, 0x80, 0xa8, 0, 0, 0,       // mov rax, [rax + 0xa8]
+                                    0x48, 0x8b, 0x80, 0xa8, 0,    0, 0,    // mov rax, [rax + 0xa8]
                                     0x6a, 0x40, 0x5f,                      // mov rdi, 0x40
                                     0x48, 0x85, 0xc0,                      // test rax, rax
                                     0x74, 0x0e,                            // je end
@@ -504,12 +503,20 @@ void ApplyToGame(u8* image, u64 image_size) {
                                     0x83, 0xc7, 0x20,                      // add edi, 0x20
                                     0x90});
         patch.Write(ReplayRecord, std::array<u8, 25>{
-                                      0x48, 0x8b, 0x81, 0xa8, 0, 0, 0,       // mov rax, [rcx + 0xa8]
-                                      0x48, 0x85, 0xc0,                      // test rax, rax
-                                      0x74, 0x59,                            // je end
+                                      0x48, 0x8b, 0x81, 0xa8, 0,    0, 0, // mov rax, [rcx + 0xa8]
+                                      0x48, 0x85, 0xc0,                   // test rax, rax
+                                      0x74, 0x59,                         // je end
                                       0x48, 0x83, 0xb8, 0x28, 0x0c, 0, 0, 0, // cmp [rax + 0xc28], 0
                                       0x0f, 0x95, 0xc0,                      // setne al
                                       0xeb, 0x4c});                          // jmp end
+    }
+
+    // The threads that run the game's tasks wait up to 16 ms for a flag that says that there is a
+    // new task. A thread that starts to wait clears the flag, also when another one has set it a
+    // moment before. Then nobody runs the task until the next one comes, and while the game starts
+    // there may be no next one. Look for tasks after every wait instead of when the flag is set.
+    if (patch.Matches(TaskWaitAgain, {0x74, 0xea, 0xe9})) {        // je TaskWait; jmp
+        patch.Write(TaskWaitAgain, std::array<u8, 2>{0x66, 0x90}); // nop
     }
 
     // Two players get 5/8 of the width each, with black areas next to them. Use all of it.
@@ -573,8 +580,8 @@ void ApplyToGame(u8* image, u64 image_size) {
         patch.Write(ShowViewScaleBranch, no_branch);
     }
 
-    LOG_INFO(Loader, "Port settings applied: {}x{}, fps limit {}", s.render_width,
-             s.render_height, s.fps_limit);
+    LOG_INFO(Loader, "Port settings applied: {}x{}, fps limit {}", s.render_width, s.render_height,
+             s.fps_limit);
 }
 
 } // namespace Deformers
