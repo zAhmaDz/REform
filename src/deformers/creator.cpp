@@ -46,14 +46,17 @@ constexpr u32 DrawHud = 0x5c60d0; // health, points and names of the players
 constexpr u32 VisibleFromCellCall = 0x748437;
 constexpr u32 VisibleFromCell = 0x6bf610; // shows what can be seen from a cell of an arena
 constexpr u32 CellCount = 0x98;
-constexpr u32 EndMatch = 0x42f9a0;
-constexpr u32 OwnPeer = 0xe27820;
 constexpr u32 SpawnLevel = 0x4269c0;
 constexpr std::array<u32, 3> CreateEntityCalls{0x426d02, 0x5058d2, 0x505076};
 constexpr u32 CreateEntity = 0x428e80; // for the host and for players online
 constexpr u32 TurnArena = 0x5971d7;
 constexpr u32 TurnArenaSize = 13;
 constexpr u32 HostGame = 0xe33410;
+constexpr u32 GameClient = 0xe333c0;
+constexpr u32 ClientSide = 0xa8;
+constexpr u32 ClientMatch = 0x9b8;
+constexpr u32 ClientState = 0x10d80;
+constexpr s32 ClientLeaves = 10;
 constexpr u32 PhysicsSystem = 0xe24e98;
 constexpr u32 SymbolTable = 0xe142d0;
 constexpr u32 RequestArchive = 0x6571c0;
@@ -1180,6 +1183,7 @@ static u64 wanted_platform;
 static u64 wanted_type;
 static bool applied;          // The objects of the map are there.
 static u32 frames_in_menu;
+static bool leaving;
 static std::atomic<bool> session_runs;
 static std::vector<MapObject> originals; // objects of the arena itself
 
@@ -1214,6 +1218,7 @@ static void StartSession(Session session, CustomMap map) {
     samples = {};
     applied = false;
     frames_in_menu = 0;
+    leaving = false;
     session_runs = true;
     live.clear();
     ground = 0;
@@ -1243,12 +1248,14 @@ void UpdateCreatorClient(void* client) {
         match = std::exchange(wanted_match, {});
         leave = std::exchange(editor.leave, false);
         if (leave) {
+            leaving = true;
+            editor.menu = false;
             editor.Drop();
             editor.dirty = !SaveMap(editor.map);
         }
         if (!match.empty() || At<void*>(game_image, HostGame)) {
             frames_in_menu = 0;
-        } else if (editor.session != Session::None && ++frames_in_menu > 600) {
+        } else if (editor.session != Session::None && ++frames_in_menu > (leaving ? 1 : 600)) {
             // Back in the menu
             editor.Drop();
             if (editor.dirty) {
@@ -1262,9 +1269,9 @@ void UpdateCreatorClient(void* client) {
     if (!match.empty()) {
         OpenMatch(game_image, client, match, wanted_platform, wanted_type);
     }
-    if (void* host = At<void*>(game_image, HostGame); host && leave) {
-        // The same as when the host leaves with the menu of the game.
-        GameFunction<void PS4_SYSV_ABI(void*, void*)>(EndMatch)(host, game_image + OwnPeer);
+    void* side = leave ? At<void*>(At<void*>(game_image, GameClient), ClientSide) : nullptr;
+    if (void* game = side ? At<void*>(side, ClientMatch) : nullptr) {
+        At<s32>(game, ClientState) = ClientLeaves; // as "Leave" in the menu of the match does
     }
     if (!At<void*>(game_image, HostGame)) {
         RunTestCommands(nullptr);
