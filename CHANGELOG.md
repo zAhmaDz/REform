@@ -2,6 +2,13 @@
 
 All versions are on the [releases page](https://github.com/zAhmaDz/REform/releases).
 
+## 1.3.1 (2026-12-31)
+
+**Fixed**
+
+- Own maps with "Only the scenery": the original ground came back when the map was played, alone and online. The game places it a second time while it loads, and the players' side has one of its own. Now the map is built when everybody has loaded, and looks the same as in the map creator.
+- Online, a guest could crash after a match on such a map.
+
 ## 1.3 (2026-12-31)
 
 **New**
