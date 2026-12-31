@@ -76,6 +76,8 @@ constexpr u32 NamesPerPage = 0x298;
 constexpr u32 MatchPlatform = 0x5650;
 constexpr u32 MatchState = 0x5a40;
 constexpr u32 MatchBall = 0x19288;
+constexpr u32 SettingKind = 0x338c40;
+constexpr u32 BounceSettingCall = 0x5d4ea4;
 constexpr u32 KillHeight = 0x19380;
 constexpr u32 KillRadius = 0x19388;
 constexpr u32 BallDelay = 0x19290; // seconds until there is a new one
@@ -882,6 +884,7 @@ static void SampleShapes(void* world, Editor& editor) {
         if (samples.shown.size() < 6) {
             samples.tried.insert(&item);
             const float x = 60.0f * static_cast<float>(samples.shown.size());
+            Log() << fmt::format("sample {}", item.asset) << std::endl;
             const Vec3 far_away = item.kind == CatalogItem::Level ? Vec3{3000, 1000, 3000}
                                                                   : Vec3{900 + x, 700, 900};
             samples.shown.push_back(
@@ -1798,6 +1801,15 @@ static void RunTestCommands(void* world) {
 
 // ------------------------------------------------------------------------------------------------
 
+/// The kind of a setting, asked for whether players bounce off an object. The big wall is one of
+/// the developers' test objects and throws players as high as they came from, no use as a floor.
+static s32 PS4_SYSV_ABI OnBounceSetting(void* settings, const char* path) {
+    if (std::string_view{path}.contains("|tst_phy_breakables_a_misc_wall_lrg|")) {
+        return 0;
+    }
+    return GameFunction<s32 PS4_SYSV_ABI(void*, const char*)>(SettingKind)(settings, path);
+}
+
 /// Lets our function take the place of one that is called here, or jumped to at the end.
 static void Intercept(u8* image, u32 call, u32 before, u32 stub, void* target) {
     u32 distance;
@@ -1812,6 +1824,7 @@ void ConnectCreator(u8* image) {
     game_image = image;
     ReplaceByCall(image, TurnArena, TurnArenaSize, 25, reinterpret_cast<void*>(&OnTurnArena));
     Log() << fmt::format("image {}", fmt::ptr(image)) << std::endl;
+    Intercept(image, BounceSettingCall, SettingKind, 30, reinterpret_cast<void*>(&OnBounceSetting));
     for (u32 i = 0; i < UpdateMatchCalls.size(); ++i) {
         Intercept(image, UpdateMatchCalls[i], UpdateMatch, 13 + i,
                   reinterpret_cast<void*>(&OnUpdateMatch));

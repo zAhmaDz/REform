@@ -50,7 +50,9 @@ struct CatalogItem {
     const char* name;
     Category category;
     Kind kind = Object;
-    const char* type = "actor|compound";
+    /// The game makes something breakable, and adds "compound", if its type doesn't say so yet.
+    static constexpr const char* Breakable = "actor|npc";
+    const char* type = Breakable;
     bool unbreakable = false; ///< Unless the player changes it.
 };
 std::span<const CatalogItem> Catalog();
