@@ -62,6 +62,9 @@ constexpr std::array<u32, 2> PlaceArenaCalls{0x597443, 0x598d36}; // for a host 
 constexpr u32 PlaceArena = 0x597800;
 constexpr u32 TurnArena = 0x5971d7;
 constexpr u32 TurnArenaSize = 13;
+constexpr u32 WantsToLeaveCall = 0x3645fb; // whether "Leave game" was chosen in the menu of a match
+constexpr u32 GetMenuValue = 0x60d700;
+constexpr u32 SetMenuValue = 0x60ec20;
 constexpr u32 HostGame = 0xe33410;
 constexpr u32 GameClient = 0xe333c0;
 constexpr u32 ClientSide = 0xa8;
@@ -1562,6 +1565,24 @@ void UpdateCreatorClient(void* client) {
     }
 }
 
+/// A local match ends for everybody when somebody leaves it, and the game goes back to its lobby.
+/// There is none while a map is built, all that would be left is a black screen. Go to the menu.
+static s32 PS4_SYSV_ABI OnWantsToLeave(void* menu, const char* name, u64 index, u64 other) {
+    const s32 wants_to = GameFunction<s32 PS4_SYSV_ABI(void*, const char*, u64, u64)>(GetMenuValue)(
+        menu, name, index, other);
+    if (wants_to == 0 || !session_runs) {
+        return wants_to;
+    }
+    auto& editor = GetEditor();
+    std::scoped_lock lock{editor.mutex};
+    if (editor.session != Session::Edit) {
+        return wants_to;
+    }
+    GameFunction<void PS4_SYSV_ABI(void*, const char*, u64)>(SetMenuValue)(menu, name, 0);
+    editor.leave = true;
+    return 0;
+}
+
 /// Gets the objects of the arena while the game creates them.
 static void PS4_SYSV_ABI OnPlaceEntity(void* world, Placement* place) {
     if (!session_runs) {
@@ -2207,6 +2228,7 @@ void ConnectCreator(u8* image) {
     Intercept(image, VisibleFromCellCall, VisibleFromCell, 26,
               reinterpret_cast<void*>(&OnVisibleFromCell));
     Intercept(image, RemoveBodiesCall, RemoveBodies, 33, reinterpret_cast<void*>(&OnRemoveBodies));
+    Intercept(image, WantsToLeaveCall, GetMenuValue, 34, reinterpret_cast<void*>(&OnWantsToLeave));
     Intercept(image, DrawHudCall, DrawHud, 24, reinterpret_cast<void*>(&OnDrawHud));
     Intercept(image, SpawnBallCall, SpawnEntity, 22, reinterpret_cast<void*>(&OnSpawnBall));
 

@@ -14,7 +14,7 @@ using System.Web.Script.Serialization;
 
 // The version of the port. A release on GitHub has the same number as its tag, like v1.2.0.
 [assembly: AssemblyTitle("REform launcher")]
-[assembly: AssemblyVersion("1.3.1.0")]
+[assembly: AssemblyVersion("1.3.2.0")]
 
 class UpdateException : Exception { public UpdateException(string message, Exception cause = null) : base(message, cause) { } }
 

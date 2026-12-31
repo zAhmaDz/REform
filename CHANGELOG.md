@@ -2,6 +2,12 @@
 
 All versions are on the [releases page](https://github.com/zAhmaDz/REform/releases).
 
+## 1.3.2 (2026-12-31)
+
+**Fixed**
+
+- Map creator: "Leave game" in the menu of the game, while testing a map with F5, led to a black screen, and leaving from there crashed. It now saves the map and goes to the main menu, like "Save and leave".
+
 ## 1.3.1 (2026-12-31)
 
 **Fixed**
