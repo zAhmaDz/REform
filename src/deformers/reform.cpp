@@ -82,6 +82,70 @@ rad_copyseq_1.text = "www.readyatdawn.com/legal")",
         "\"name\": \"dragon\"",
         "\"name\": \"bubbles\"",
     },
+    // The lobby has a choice for the voice chat, which needs servers that are gone. It becomes the
+    // one for the double jump, see double_jump.cpp for the function it calls.
+    {
+        "/ui/pages/lobby.nut",
+        "text_data.choices.voice_mode,",
+        ",",
+        "\"DOUBLE JUMP:\",",
+    },
+    {
+        "/ui/pages/lobby.nut",
+        "text_data.choices.voice_mode_choices",
+        "voice_mode_choices",
+        "[\"OFF\", \"ON\"]",
+    },
+    {
+        "/ui/pages/lobby.nut",
+        "vmod_c.active = kplatform",
+        "\"win\"",
+        "vmod_c.active = true",
+    },
+    {
+        "/ui/pages/lobby.nut",
+        "if(context.vmod_c.active)",
+        "::general.voice_mode()",
+        "context.vmod_c.choice = ::general.next_voice_mode(0)",
+    },
+    {
+        "/ui/pages/lobby.nut",
+        "function vmod_process() {",
+        "::general.set_voice_mode(choice)",
+        "function vmod_process() {\ncontext.vmod_work(this)",
+    },
+    {
+        // Only the owner of the lobby can change it, but everybody should be able to read it.
+        "/ui/pages/lobby.nut",
+        "// -- voice chat panel",
+        "// scaling for the arrows",
+        R"(vmod_work <- function(p) {
+p.inputs = iamowner
+local c = p.choice
+p.chooser_process()
+if(c != p.choice) ::general.next_voice_mode(p.choice + 1)
+if(!iamowner) p.choicet_sql.tcolor = p.clabelt_sql.tcolor = ::gui.abgr.white
+}
+local w_ = 600.0, h_ = 36.0, co_ = -26.0
+local cw_ = w_ * 0.5 - 48.0 - co_, ls_ = 16.0 - co_, aw_ = 32.0, as_ = 0.8)",
+    },
+    {
+        // The host tells the others.
+        "/ui/pages/lobby.nut",
+        "local rec = {",
+        "update_msg, rec)",
+        R"(local rec = { balanced = teams_balanced, startc = start_countdown,
+lockedc = locked_countdown, clockrate = speedup, djump = ::general.next_voice_mode(0) }
+::broadcaster.send(::broadcaster.mask.clients, reliable, update_msg, rec))",
+    },
+    {
+        "/ui/pages/lobby.nut",
+        "function lobby_state_update(m, sender) {",
+        "return",
+        R"(function lobby_state_update(m, sender) {
+if(lobby_server) return
+if("djump" in m) vmod_c.choice = m.djump)",
+    },
 };
 
 void ChangeMenuTexts(std::string_view path, std::span<char> script) {

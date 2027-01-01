@@ -942,6 +942,8 @@ set(COMMON src/common/logging/classes.cpp
            src/deformers/creator_map.cpp
            src/deformers/creator_map.h
            src/deformers/creator_ui.cpp
+           src/deformers/double_jump.cpp
+           src/deformers/double_jump.h
            src/deformers/online.cpp
            src/deformers/online.h
            src/deformers/game_json.cpp

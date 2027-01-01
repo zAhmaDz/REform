@@ -42,6 +42,7 @@ The game's original x86-64 code runs directly on your processor. The PS4 system 
 - **Mouse and keyboard** with keys you can change, and gamepads with Xbox button pictures
 - **Split screen** for up to four players on one PC
 - **Online with friends**, hosted by one of you: no server and no account
+- **Double jump**, if you want it: an ON / OFF choice in the lobby of a match
 - **Map creator**: build your own arenas and soccer fields with keyboard and mouse, and play them with friends
 - **Every shape, hat, face and taunt unlocked**, with outfits for each split screen player
 

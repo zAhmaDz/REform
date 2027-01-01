@@ -11,10 +11,11 @@
 #include "core/kernel/kernel.h"
 #include "core/kernel/self_patches.h"
 #include "core/loader/dwarf.h"
-#include "deformers/game_input.h"
-#include "deformers/port_settings.h"
 #include "deformers/creator.h"
+#include "deformers/double_jump.h"
+#include "deformers/game_input.h"
 #include "deformers/online.h"
+#include "deformers/port_settings.h"
 #include "deformers/profile.h"
 
 namespace Core::SelfPatches {
@@ -38,6 +39,7 @@ void SetMainImage(std::string_view name, VAddr image_base, u64 image_size) {
     Deformers::ConnectProfile(reinterpret_cast<u8*>(image_base));
     Deformers::ConnectOnline(reinterpret_cast<u8*>(image_base));
     Deformers::ConnectCreator(reinterpret_cast<u8*>(image_base));
+    Deformers::ConnectDoubleJump(reinterpret_cast<u8*>(image_base));
 }
 
 #ifdef ARCH_X86_64

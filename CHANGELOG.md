@@ -2,6 +2,12 @@
 
 All versions are on the [releases page](https://github.com/zAhmaDz/REform/releases).
 
+## 1.4 (2027-01-01)
+
+**New**
+
+- Double jump. Turn it on or off in the lobby of a match, above the name of the map: with it, everybody can jump once more in the air, after every jump from the ground. The one who opens the lobby decides, also online, and the choice is remembered. It takes the place of the voice chat choice, which did nothing in REform.
+
 ## 1.3.2 (2026-12-31)
 
 **Fixed**

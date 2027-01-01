@@ -140,6 +140,7 @@ constexpr u32 LeaveGrid = 0x2ab890; // where the game looks for bodies that are 
 constexpr u32 EnterGrid = 0x2abc40;
 constexpr u32 MeshNodes = 0xa8;
 constexpr u32 BodyVertices = 0x3f0;
+constexpr u32 BodyCenter = 0x8a8;
 constexpr u32 BodyEntity = 0xc78;
 constexpr u32 TriangleSize = 0x34;
 constexpr u32 TriggerSize = 0x208;
@@ -2044,6 +2045,8 @@ bool ProcessCreatorEvent(SDL_Window* window, SDL_Event& event) {
 // ------------------------------------------------------------------------------------------------
 // Commands of test scripts
 
+static u32 jumps_to_note;
+
 static void RunCommand(void* world, const std::string& line) {
     std::istringstream in{line};
     std::string command;
@@ -2093,6 +2096,8 @@ static void RunCommand(void* world, const std::string& line) {
             At<u64>(world, Round) = At<u64>(world, NumRounds) - 1;
         }
         At<float>(world, RoundTime) = At<float>(world, RoundLength) - 3.0f;
+    } else if (command == "jumps") {
+        in >> jumps_to_note;
     } else if (command == "leave") {
         std::scoped_lock lock{editor.mutex};
         editor.leave = true;
@@ -2136,10 +2141,31 @@ static void RunCommand(void* world, const std::string& line) {
     }
 }
 
+/// Writes down how high the players are and whether the host lets them jump in the air.
+static void NoteJumps(void* world) {
+    constexpr u32 PlayerRecords = 0x5b80, RecordFlags = 0x478, RecordEntity = 0xf8;
+    if (jumps_to_note == 0) {
+        return;
+    }
+    --jumps_to_note;
+    ForEachBody(world, [world](const Body& body) {
+        for (u32 i = 0; i < 8; ++i) {
+            void* record = At<void*>(world, PlayerRecords + i * 8);
+            if (record != nullptr && At<u64>(record, RecordEntity) == body.entity) {
+                Log() << fmt::format("player {} height {:.2f} flags {:x}", i,
+                                     At<Vec3>(body.body, BodyCenter)[1],
+                                     At<u64>(record, RecordFlags))
+                      << std::endl;
+            }
+        }
+    });
+}
+
 static void RunTestCommands(void* world) {
     if (!Settings().test_mouse) {
         return;
     }
+    NoteJumps(world);
     static u32 frame = 0;
     if (++frame % 10 != 0) {
         return;
@@ -2185,16 +2211,6 @@ static s64 PS4_SYSV_ABI OnRemoveBodies(void* object) {
     constexpr u32 NumExpected = 0x2c8;
     At<u64>(object, NumExpected) = std::min(At<u64>(object, NumExpected), At<u64>(object, NumMade));
     return GameFunction<s64 PS4_SYSV_ABI(void*)>(RemoveBodies)(object);
-}
-
-/// Lets our function take the place of one that is called here, or jumped to at the end.
-static void Intercept(u8* image, u32 call, u32 before, u32 stub, void* target) {
-    u32 distance;
-    std::memcpy(&distance, image + call + 1, sizeof(distance));
-    const u8 opcode = image[call];
-    ASSERT((opcode == 0xe8 || opcode == 0xe9) && call + 5 + distance == before);
-    ReplaceByCall(image, call, 5, stub, target);
-    image[call] = opcode;
 }
 
 void ConnectCreator(u8* image) {
